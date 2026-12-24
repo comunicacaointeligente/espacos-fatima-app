@@ -1,0 +1,18 @@
+{
+  "name": "Espaços de Fátima",
+  "short_name": "Espaços",
+  "description": "Agendamento dos espaços do Santuário Nossa Senhora do Rosário de Fátima, em Curitiba.",
+  "lang": "pt-BR",
+  "start_url": "./?inst=fatimacwb&origem=app",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ece6dc",
+  "theme_color": "#ece6dc",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icones/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icones/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icones/icone-mascara-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

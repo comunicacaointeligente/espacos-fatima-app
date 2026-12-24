@@ -1,0 +1,1469 @@
+<!doctype html>
+<html lang="pt-BR" data-app="APP-e153be6800" data-origem="720c10e1" data-modo="servidor">
+<head>
+<!-- APP-PONTE: faz, fora do Wix, o papel do c&#243;digo da p&#225;gina (espacos-page-code.js). Entra no <head> pelo build_app.py.
+     A tela do agendamento conversa por mensagens: {tipo:'pronto'|'chamar'|'guardar'|'esquecer'} e espera {tipo:'config'|'resposta'}.
+     Dentro do bloco do Wix (window.parent diferente) esta ponte n&#227;o faz nada: quem responde &#233; a p&#225;gina do Wix. -->
+<style>
+.app-faixa{position:sticky;top:0;z-index:8000;margin:0;padding:7px 14px;text-align:center;font:600 13px/1.35 "Manrope",system-ui,sans-serif;background:#16406b;color:#fff}
+.app-faixa.app-demo{background:#a6865a}
+.app-faixa[hidden]{display:none}
+</style>
+<script>
+(function(){
+  if(window.parent!==window) return;
+  var MODO='servidor', API='https://www.agenciaci.com.br/_functions/espacos', INST_PADRAO='fatimacwb';
+  var TXT_DEMO='Demonstra\u00e7\u00e3o com dados fict\u00edcios. Nada \u00e9 gravado.';
+  var TXT_SEM='Sem internet. Para ver os hor\u00e1rios e agendar, conecte o aparelho \u00e0 internet.';
+  var TXT_FALHA='N\u00e3o foi poss\u00edvel concluir agora. Tente de novo em instantes.';
+  var q=new URLSearchParams(location.search);
+  var inst=String(q.get('inst')||INST_PADRAO).trim().toLowerCase().replace(/[^a-z0-9-]/g,'');
+  var CH_TOKEN='espacos_token_'+inst, CH_CFG='espacos_config_'+inst;
+  var guarda={ler:function(k){try{return localStorage.getItem(k)||''}catch(e){return ''}},
+              por:function(k,v){try{localStorage.setItem(k,v)}catch(e){}},
+              tirar:function(k){try{localStorage.removeItem(k)}catch(e){}}};
+  var semRedeEm=0;                                   // hora da \u00faltima falha por falta de internet
+  function responder(m){ window.postMessage(m, location.origin==='null'?'*':location.origin); }
+
+  // ---- faixa de aviso (demonstra\u00e7\u00e3o / sem internet) ----
+  var faixa=null;
+  function mostrarFaixa(){
+    if(!document.body) return;
+    if(!faixa){ faixa=document.createElement('p'); faixa.className='app-faixa'; faixa.setAttribute('role','status'); document.body.insertBefore(faixa, document.body.firstChild); }
+    var sem=navigator.onLine===false;
+    if(MODO==='simulado'){ faixa.className='app-faixa app-demo'; faixa.textContent=TXT_DEMO; faixa.hidden=false; }
+    else { faixa.className='app-faixa'; faixa.textContent=TXT_SEM; faixa.hidden=!sem; }
+  }
+  document.addEventListener('DOMContentLoaded',mostrarFaixa);
+  window.addEventListener('offline',mostrarFaixa);
+  window.addEventListener('online',function(){ mostrarFaixa(); if(MODO!=='simulado' && semRedeEm) location.reload(); });
+
+  // ---- quem atende as chamadas ----
+  var simulado = MODO==='simulado' ? import('./simulado/servico-simulado.js').then(function(m){ return m.criar(); }) : null;
+  function chamarServidor(metodo,dados){
+    if(simulado) return simulado.then(function(sv){ return sv(metodo,dados); });
+    if(navigator.onLine===false) return Promise.resolve(semRede(metodo));
+    return fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({metodo:metodo,dados:dados||{}}),cache:'no-store',credentials:'omit'})
+      .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
+      .then(function(d){ if(metodo==='espConfig' && d && d.ok) guarda.por(CH_CFG, JSON.stringify(d)); return d; })
+      .catch(function(e){ return navigator.onLine===false || /Failed to fetch|NetworkError|Load failed/i.test(String(e&&e.message)) ? semRede(metodo) : {ok:false,erro:TXT_FALHA}; });
+  }
+  function semRede(metodo){
+    semRedeEm=Date.now(); mostrarFaixa();
+    if(metodo==='espConfig'){ try{ var c=JSON.parse(guarda.ler(CH_CFG)||'null'); if(c&&c.ok) return c; }catch(e){} }  // a tela de entrada abre com os dados p\u00fablicos guardados
+    return {ok:false,erro:TXT_SEM};
+  }
+
+  window.addEventListener('message',function(ev){
+    if(ev.source!==window) return;
+    var m=ev.data||{};
+    if(m.tipo==='pronto'){ responder({tipo:'config',dados:{inst:inst,token:guarda.ler(CH_TOKEN)}}); return; }
+    if(m.tipo==='guardar'){ guarda.por(CH_TOKEN, String(m.dados&&m.dados.token||'')); return; }
+    if(m.tipo==='esquecer'){ if(Date.now()-semRedeEm>4000) guarda.tirar(CH_TOKEN); return; }   // sem internet a sess\u00e3o n\u00e3o \u00e9 jogada fora
+    if(m.tipo==='chamar'){
+      var id=m.id;
+      Promise.resolve().then(function(){ return chamarServidor(String(m.metodo||''), m.dados||{}); })
+        .catch(function(){ return {ok:false,erro:TXT_FALHA}; })
+        .then(function(dados){ responder({tipo:'resposta',id:id,dados:dados}); });
+    }
+  });
+})();
+</script>
+<!-- /APP-PONTE -->
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Espa&#231;os</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+<style>
+/* Layout: app com menu lateral fixo (232px) + \e1 rea principal; cart\f5 es em relevo suave (neumorfismo leve) sobre bege; maquete branca ao centro, quadro de hor\e1 rios \e0  direita; no celular o menu vira barra no topo */
+:root{
+  --bg:#ece6dc; --surface:#f6f2eb; --surface-2:#efe9df; --line:#e0d8ca; --fg:#1c2939; --muted:#6d685f;
+  --navy:#16406b; --gold:#a6865a; --gold-soft:#efe4cf; --on-navy:#ffffff;
+  --free:#2e7d55; --free-soft:#e1efe4; --busy:#a2483a; --busy-soft:#f4e1da; --sel:#16406b;
+  --sh-raise:7px 7px 16px rgba(158,140,112,.30),-7px -7px 16px rgba(255,255,255,.88);
+  --sh-raise-sm:3px 3px 8px rgba(158,140,112,.28),-3px -3px 8px rgba(255,255,255,.9);
+  --sh-inset:inset 3px 3px 7px rgba(158,140,112,.30),inset -3px -3px 7px rgba(255,255,255,.85);
+  --ff-ui:"Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ff-title:"Newsreader", Georgia, "Times New Roman", serif;
+  --r:22px; --r-sm:14px; --side-w:232px;
+  --maq-bg:#fbf9f5; --maq-bg2:#ece6dc; --maq-base:#e2dbcf; --maq-parede:#f9f7f3; --maq-piso:#ede8e0; --maq-movel:#ffffff; --maq-predio:#f4f0e9; --maq-livre:#bcd9b4; --maq-ocup:#ecc5ba; --lbl-bg:rgba(255,255,255,.96);
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#141a24; --surface:#1b2331; --surface-2:#171e2a; --line:#273143; --fg:#e9edf3; --muted:#a0a9b8;
+  --navy:#8fb3e6; --gold:#d2b47f; --gold-soft:#2b2619; --on-navy:#0d1420;
+  --free:#73cf9d; --free-soft:#173026; --busy:#f19a8c; --busy-soft:#3a201c; --sel:#8fb3e6;
+  --sh-raise:7px 7px 16px rgba(0,0,0,.5),-6px -6px 14px rgba(255,255,255,.035);
+  --sh-raise-sm:3px 3px 8px rgba(0,0,0,.45),-3px -3px 8px rgba(255,255,255,.03);
+  --sh-inset:inset 3px 3px 7px rgba(0,0,0,.5),inset -3px -3px 7px rgba(255,255,255,.03);
+  --maq-bg:#212b3b; --maq-bg2:#141a24; --maq-base:#2a3346; --maq-parede:#3a4459; --maq-piso:#303a4e; --maq-movel:#4a5570; --maq-predio:#3a4459; --maq-livre:#2f5a43; --maq-ocup:#6d3a33; --lbl-bg:rgba(27,35,49,.95); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141a24; --surface:#1b2331; --surface-2:#171e2a; --line:#273143; --fg:#e9edf3; --muted:#a0a9b8;
+  --navy:#8fb3e6; --gold:#d2b47f; --gold-soft:#2b2619; --on-navy:#0d1420;
+  --free:#73cf9d; --free-soft:#173026; --busy:#f19a8c; --busy-soft:#3a201c; --sel:#8fb3e6;
+  --sh-raise:7px 7px 16px rgba(0,0,0,.5),-6px -6px 14px rgba(255,255,255,.035);
+  --sh-raise-sm:3px 3px 8px rgba(0,0,0,.45),-3px -3px 8px rgba(255,255,255,.03);
+  --sh-inset:inset 3px 3px 7px rgba(0,0,0,.5),inset -3px -3px 7px rgba(255,255,255,.03);
+  --maq-bg:#212b3b; --maq-bg2:#141a24; --maq-base:#2a3346; --maq-parede:#3a4459; --maq-piso:#303a4e; --maq-movel:#4a5570; --maq-predio:#3a4459; --maq-livre:#2f5a43; --maq-ocup:#6d3a33; --lbl-bg:rgba(27,35,49,.95); color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--ff-ui);margin:0}
+h1,h2,h3{font-family:var(--ff-title);font-weight:600;letter-spacing:-.01em;text-wrap:balance;margin:0}
+h1{font-size:clamp(1.8rem,3.6vw,2.5rem);line-height:1.1}
+h2{font-size:1.3rem}
+h3{font-size:1.02rem;font-family:var(--ff-ui);font-weight:700}
+p{margin:0}
+.muted{color:var(--muted)}
+.eyebrow{font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);font-weight:700}
+button{font:inherit;cursor:pointer;color:inherit}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+svg.ic{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- estrutura ---------- */
+.shell{display:grid;grid-template-columns:var(--side-w) minmax(0,1fr);min-height:100vh}
+.shell.solo{grid-template-columns:1fr}
+.side{position:sticky;top:0;height:100vh;padding:26px 16px 20px;display:flex;flex-direction:column;gap:22px;border-right:1px solid var(--line);background:var(--surface-2)}
+.brand{display:flex;gap:10px;align-items:center;padding:0 8px}
+.brand-mark{width:36px;height:36px;border-radius:12px;background:var(--navy);color:var(--gold-soft);display:grid;place-items:center;font-family:var(--ff-title);font-weight:600;font-size:1.15rem;box-shadow:var(--sh-raise-sm)}
+.brand b{display:block;font-size:.95rem;line-height:1.2}
+.brand span{font-size:.72rem;color:var(--muted)}
+.nav{display:grid;gap:6px}
+.nav button{display:flex;align-items:center;gap:10px;border:0;background:none;padding:10px 12px;border-radius:12px;font-weight:600;font-size:.9rem;color:var(--muted);text-align:left}
+.nav button:hover{color:var(--fg)}
+.nav button[aria-current="page"]{background:var(--surface);color:var(--navy);box-shadow:var(--sh-raise-sm)}
+.side-foot{margin-top:auto;display:grid;gap:12px}
+.demo-note{font-size:.72rem;color:var(--muted);background:var(--gold-soft);border-radius:12px;padding:10px 12px;line-height:1.4}
+.who{display:flex;gap:10px;align-items:center;font-size:.84rem;padding:0 6px}
+.who > span:last-child{min-width:0}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--surface);color:var(--navy);display:grid;place-items:center;font-weight:700;box-shadow:var(--sh-raise-sm);flex:0 0 auto}
+.main{min-width:0;padding-left:max(28px,env(safe-area-inset-left,0px));padding-right:max(28px,env(safe-area-inset-right,0px));padding-block:30px 140px}
+.main-in{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:22px}
+.head > div,.steps{min-width:0;max-width:100%}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.head p{color:var(--muted);margin-top:6px}
+@media (max-width:900px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .side,.main,.nav{min-width:0}
+  .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px max(16px,env(safe-area-inset-left,0px)) 12px;border-right:0;border-bottom:1px solid var(--line)}
+  .nav{display:flex;gap:6px;overflow-x:auto;width:100%;order:3;padding:4px 2px}
+  .nav button{white-space:nowrap;padding:8px 12px}
+  .side-foot{margin:0 0 0 auto;display:flex;align-items:center}
+  .demo-note,.who > span:last-child{display:none}
+  .main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 150px}
+}
+
+/* ---------- componentes ---------- */
+.card{background:var(--surface);border-radius:var(--r);padding:22px;display:grid;gap:16px;box-shadow:var(--sh-raise);min-width:0}
+.card-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.card-head .muted{font-size:.85rem}
+.link{background:none;border:0;color:var(--navy);font-weight:600;padding:0;text-decoration:underline;text-underline-offset:3px}
+.pill{border:0;background:var(--surface);color:var(--fg);border-radius:999px;padding:9px 16px;font-weight:600;font-size:.88rem;box-shadow:var(--sh-raise-sm)}
+.pill[aria-pressed="true"]{background:var(--navy);color:var(--on-navy);box-shadow:var(--sh-inset)}
+.btn{border:0;border-radius:999px;background:var(--navy);color:var(--on-navy);padding:13px 24px;font-weight:700;box-shadow:var(--sh-raise-sm);display:inline-flex;gap:8px;align-items:center;justify-content:center}
+.btn.ghost{background:var(--surface);color:var(--navy)}
+.btn.danger{background:var(--busy);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.chips{display:flex;flex-wrap:wrap;gap:10px}
+.seg{display:inline-flex;gap:4px;background:var(--surface-2);border-radius:999px;padding:5px;box-shadow:var(--sh-inset);flex-wrap:wrap}
+.seg button{border:0;background:none;color:var(--muted);padding:9px 16px;border-radius:999px;font-weight:600;font-size:.86rem}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--navy);box-shadow:var(--sh-raise-sm)}
+.seg button small{font-weight:500;opacity:.75;margin-left:4px}
+
+/* etapas (1 Dia, 2 Turno, 3 Espa\e7 o, 4 Detalhes) */
+.steps{display:flex;align-items:center;gap:0;list-style:none;margin:0;padding:0;overflow-x:auto}
+.steps li{display:flex;align-items:center;gap:10px;font-size:.82rem;font-weight:600;color:var(--muted);white-space:nowrap}
+.steps li + li::before{content:"";width:clamp(16px,4vw,48px);height:2px;background:var(--line);margin:0 10px;border-radius:2px}
+.steps li.done + li::before,.steps li.done::before{background:var(--navy)}
+.steps .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--surface);box-shadow:var(--sh-raise-sm);font-size:.8rem;font-weight:700}
+.steps li.done .n{background:var(--navy);color:var(--on-navy);box-shadow:none}
+.steps li.now{color:var(--fg)}
+.steps li.now .n{box-shadow:0 0 0 2px var(--navy)}
+
+/* quando: dias + turno */
+.quando{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:end}
+@media (max-width:1100px){.quando{grid-template-columns:1fr}}
+.days{display:flex;gap:8px;overflow-x:auto;padding:6px 4px 10px;scrollbar-width:thin}
+.day{flex:0 0 auto;width:58px;border:0;background:var(--surface);color:var(--fg);border-radius:16px;padding:9px 0;text-align:center;display:grid;gap:1px;box-shadow:var(--sh-raise-sm)}
+.day small{font-size:.66rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700}
+.day b{font-size:1.2rem;font-variant-numeric:tabular-nums}
+.day span{font-size:.66rem;color:var(--muted)}
+.day[aria-pressed="true"]{background:var(--navy);color:var(--on-navy);box-shadow:var(--sh-inset)}
+.day[aria-pressed="true"] small,.day[aria-pressed="true"] span{color:var(--on-navy);opacity:.8}
+.rot{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:8px}
+
+/* lista de espa\e7 os */
+.group{display:grid;gap:10px}
+.group h3{font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.space{border:0;background:var(--surface);color:var(--fg);border-radius:var(--r-sm);padding:14px 16px;text-align:left;display:grid;gap:6px;min-width:0;box-shadow:var(--sh-raise-sm)}
+.space .name{font-weight:700}
+.space .meta{font-size:.78rem;color:var(--muted)}
+.tag{justify-self:start;font-size:.7rem;font-weight:700;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+.tag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.tag.free{background:var(--free-soft);color:var(--free)}
+.tag.busy{background:var(--busy-soft);color:var(--busy)}
+.space[aria-pressed="true"]{box-shadow:var(--sh-inset),0 0 0 2px var(--navy)}
+.space[aria-pressed="true"] .tag.free{background:var(--navy);color:var(--on-navy)}
+.space:disabled{cursor:not-allowed;opacity:.7}
+
+/* formul\e1 rio */
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+label{display:grid;gap:7px;font-size:.82rem;font-weight:600;color:var(--muted)}
+input,select,textarea{font:inherit;color:var(--fg);background:var(--surface-2);border:0;border-radius:12px;padding:12px 14px;width:100%;box-shadow:var(--sh-inset)}
+input:focus,textarea:focus{outline:2px solid var(--navy);outline-offset:1px}
+textarea{min-height:80px;resize:vertical}
+.full{grid-column:1/-1}
+.warn{background:var(--busy-soft);color:var(--busy);border-radius:12px;padding:10px 14px;font-size:.85rem;font-weight:600}
+
+/* barra de confirma\e7 \e3 o flutuante (como a barra da equipe da refer\ea ncia) */
+.bar{position:fixed;bottom:max(16px,env(safe-area-inset-bottom,0px));left:calc(var(--side-w) + 28px);right:max(28px,env(safe-area-inset-right,0px));z-index:5;background:var(--surface);border-radius:20px;box-shadow:var(--sh-raise);padding:12px 12px 12px 20px}
+.bar-in{max-width:1240px;margin:0 auto;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.bar-in > div{min-width:0;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.86rem}
+.bar .chip{display:inline-flex;align-items:center;gap:7px;background:var(--surface-2);box-shadow:var(--sh-inset);border-radius:999px;padding:6px 12px;font-weight:600;font-size:.8rem}
+.bar .chip::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--navy)}
+@media (max-width:900px){.bar{left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));bottom:max(10px,env(safe-area-inset-bottom,0px))}.bar .btn{width:100%}}
+
+/* telas simples */
+.login-wrap{min-height:100vh;display:grid;place-items:center;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px}
+.login{max-width:430px;width:100%;padding:32px}
+.login .brand{padding:0;margin-bottom:6px}
+.login .demo-note{margin-top:4px}
+.list{display:grid;gap:12px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;background:var(--surface);border-radius:var(--r-sm);padding:14px 16px;box-shadow:var(--sh-raise-sm)}
+.row > div{min-width:0}
+.ok{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--free-soft);color:var(--free);font-size:1.6rem;font-weight:700;box-shadow:var(--sh-raise-sm)}
+.confirm{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.85rem}
+
+/* secretaria */
+.tablewrap{overflow-x:auto;border-radius:var(--r);background:var(--surface);box-shadow:var(--sh-raise)}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:.8rem}
+th,td{border-bottom:1px solid var(--line);padding:10px;vertical-align:top;text-align:left}
+th{white-space:nowrap;font-weight:700;color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.08em}
+td.sp{font-weight:700;white-space:nowrap}
+.cell{display:grid;gap:5px}
+.ev{background:var(--surface);border-radius:12px;padding:8px 10px;line-height:1.3;box-shadow:var(--sh-raise-sm);border-left:3px solid var(--navy)}
+.ev .pt{display:inline-block;white-space:nowrap;font-size:.62rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--navy);color:var(--on-navy);margin-bottom:5px}
+.ev strong{display:block;font-size:.8rem}
+.ev .muted{font-size:.72rem;display:block}
+.ev.pend{border-left-color:var(--gold)}
+.ev.pend .pt{background:var(--gold);color:#fff}
+.tag.pend{background:var(--gold-soft);color:var(--gold)}
+.tag.no{background:var(--surface-2);color:var(--muted)}
+.prot{font-family:ui-monospace,Menlo,monospace;font-size:.74rem;letter-spacing:.03em;color:var(--muted)}
+.recursos{display:flex;flex-wrap:wrap;gap:8px}
+label.chk{display:inline-flex;align-items:center;gap:8px;background:var(--surface);border-radius:999px;padding:8px 14px;font-size:.84rem;color:var(--fg);box-shadow:var(--sh-raise-sm);cursor:pointer}
+.chk input{accent-color:var(--navy);width:16px;height:16px;margin:0;padding:0;box-shadow:none}
+.chk:has(input:checked){box-shadow:var(--sh-inset),0 0 0 2px var(--navy)}
+.mtn{display:flex;gap:4px}
+.mtn i{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-style:normal;font-size:.66rem;font-weight:700;color:#fff;background:var(--free)}
+.mtn i.b{background:var(--busy)}
+.space .foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.pedidos{display:grid;gap:10px}
+.pedido{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;background:var(--surface);border-radius:var(--r-sm);padding:14px 16px;box-shadow:var(--sh-raise-sm);border-left:3px solid var(--gold)}
+.pedido .acoes{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:640px){.pedido{grid-template-columns:minmax(0,1fr)}}
+@media print{
+  body{background:#fff!important}
+  body *{visibility:hidden}
+  #relatorio, #relatorio *{visibility:visible}
+  #relatorio{position:absolute;left:0;top:0;width:100%;box-shadow:none}
+  .bar{display:none!important}
+}
+.mail{background:var(--surface);border-radius:var(--r);overflow:hidden;box-shadow:var(--sh-raise)}
+.mail-h{background:var(--surface-2);padding:14px 18px;font-size:.82rem;display:grid;gap:2px}
+.mail-b{padding:18px;display:grid;gap:12px;font-size:.9rem}
+.mail-b ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px}
+.kpis{display:flex;flex-wrap:wrap;gap:14px}
+.kpi{background:var(--surface);border-radius:var(--r-sm);padding:14px 18px;min-width:140px;box-shadow:var(--sh-raise-sm)}
+.kpi b{font-size:1.6rem;font-variant-numeric:tabular-nums;display:block;font-family:var(--ff-title)}
+.kpi span{font-size:.75rem;color:var(--muted)}
+.section{display:grid;gap:12px}
+
+/* ---------- maquete + quadro ---------- */
+.maq-wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px;align-items:stretch}
+@media (max-width:1100px){.maq-wrap{grid-template-columns:1fr}}
+.mapa{position:relative;border-radius:var(--r);background:radial-gradient(ellipse at 50% 40%,var(--maq-bg) 0%,var(--maq-bg2) 100%);overflow:hidden;height:clamp(440px,60vw,640px);touch-action:none;box-shadow:var(--sh-raise)}
+.mapa canvas{display:block;width:100%;height:100%}
+.maq-top{position:absolute;top:18px;left:22px;right:22px;display:flex;justify-content:space-between;gap:12px;align-items:flex-start;z-index:2;pointer-events:none}
+.maq-top h3{font-family:var(--ff-title);font-weight:600;font-size:clamp(1.3rem,2.4vw,1.75rem);color:var(--fg);letter-spacing:-.01em}
+.maq-top p{font-size:.8rem;color:var(--muted)}
+.maq-top .seg{pointer-events:auto}
+.maq-andar{position:absolute;left:0;right:0;bottom:18px;display:flex;justify-content:center;z-index:2;pointer-events:none}
+.maq-andar .seg{pointer-events:auto;background:var(--lbl-bg)}
+.maq-foco{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);z-index:3;background:var(--surface);border-radius:18px;padding:12px 12px 12px 18px;display:flex;gap:14px;align-items:center;max-width:calc(100% - 28px);box-shadow:var(--sh-raise)}
+.maq-foco[hidden]{display:none}
+.foco-acoes{gap:8px;flex-wrap:nowrap}
+@media (max-width:640px){.maq-foco{flex-direction:column;align-items:stretch;width:calc(100% - 28px)}.foco-acoes{flex-wrap:wrap}.foco-acoes .btn{flex:1}}
+.maq-foco div{min-width:0;font-size:.82rem;line-height:1.35}
+.maq-foco > div{flex:1 1 auto;min-width:170px}
+@media (max-width:640px){.maq-foco > div{min-width:0}}
+.maq-foco strong{display:block;font-size:.95rem}
+.maq-foco .btn{padding:10px 18px;font-size:.85rem;white-space:nowrap}
+.lbl{position:absolute;transform:translate(-50%,-100%);font-size:.7rem;font-weight:600;line-height:1.2;border:0;background:var(--lbl-bg);color:var(--fg);border-radius:999px;padding:5px 11px 5px 9px;white-space:nowrap;z-index:1;display:flex;align-items:center;gap:6px;box-shadow:0 3px 10px rgba(80,66,44,.16)}
+.lbl::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.lbl.free::before{background:var(--free)}
+.lbl.busy{color:var(--busy)}
+.lbl.busy::before{background:var(--busy)}
+.lbl.on{background:var(--navy);color:var(--on-navy)}
+.lbl.on::before{background:var(--on-navy)}
+.lbl.foco{outline:2px solid var(--navy);outline-offset:2px}
+.lbl.bld{font-size:.74rem;padding:6px 12px}
+.lbl.bld::before{background:var(--gold)}
+.lbl[hidden]{display:none}
+.quadro{background:var(--surface);border-radius:var(--r);padding:20px;display:grid;gap:14px;align-content:start;min-width:0;max-height:clamp(440px,60vw,640px);overflow:auto;box-shadow:var(--sh-raise)}
+@media (max-width:1100px){.quadro{max-height:none}}
+.quadro h3{font-family:var(--ff-title);font-weight:600;font-size:1.2rem;color:var(--fg)}
+.quadro .sub{font-size:.8rem;color:var(--muted)}
+.qtab{width:100%;border-collapse:separate;border-spacing:5px;font-size:.75rem;min-width:0;table-layout:fixed}
+.qtab th{border:0;padding:2px 4px;font-size:.64rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;text-align:left}
+.qtab td{border:0;padding:0;vertical-align:top}
+.qtab td.dia{font-weight:700;font-size:.74rem;padding:6px 2px;white-space:nowrap;width:58px}
+.qtab td.dia span{display:block;font-weight:500;color:var(--muted);font-size:.66rem}
+.slot{width:100%;min-height:38px;border-radius:10px;border:0;background:var(--surface);color:var(--free);font-size:.7rem;font-weight:700;padding:4px;text-align:center;line-height:1.2;box-shadow:var(--sh-raise-sm)}
+.slot.busy{background:var(--busy-soft);color:var(--busy);font-weight:600;cursor:default;text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;box-shadow:var(--sh-inset)}
+.slot.on{background:var(--navy);color:var(--on-navy);box-shadow:var(--sh-inset)}
+.slot.atual{outline:2px solid var(--gold);outline-offset:1px}
+.qlinha{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,54px);gap:6px;align-items:center;font-size:.8rem}
+.qlinha .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;border:0;color:var(--fg);text-align:left;padding:0;font:inherit;font-weight:600}
+.qlinha .slot{min-height:30px;font-size:.66rem;padding:2px}
+.qlinha.cab{font-size:.62rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.legenda{display:flex;flex-wrap:wrap;gap:16px;font-size:.78rem;color:var(--muted)}
+.legenda i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+@media (prefers-reduced-motion:no-preference){.space,.pill,.day,.nav button,.slot,.seg button{transition:background .15s,box-shadow .15s,color .15s}}
+/* ---- sistema real (02/12/2026): mensagens, carregando, c\f3 pia, cadastro ---- */
+html,body{height:100%}
+body.ocupado{cursor:progress}
+body.ocupado .btn,body.ocupado button{pointer-events:none}
+.okmsg{margin:0;padding:12px 16px;border-radius:var(--r-sm);background:var(--free-soft);color:var(--free);font-weight:600}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.outro-dia{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:.82rem;font-weight:600;color:var(--muted)}
+.outro-dia input{max-width:190px}
+.copiar{display:flex;gap:8px;align-items:center}
+.copiar input{flex:1;min-width:0;font-size:.8rem}
+textarea[readonly]{font-size:.9rem;resize:vertical}
+.recusa{flex-wrap:wrap}
+.recusa input{min-width:200px;flex:1}
+.btn.mini,.link.mini{font-size:.72rem;padding:4px 10px;min-height:0}
+.slot.passou{background:transparent;box-shadow:none;color:var(--muted);cursor:default}
+select{font:inherit}
+[aria-invalid="true"]{outline:2px solid var(--busy)}
+@media print{.side,.nav,.bar,.kpis,.pedidos,.tablewrap,.seg,#hAg,.copiar{display:none!important}}
+.brand .brand-mark{color:var(--gold-soft);font-size:1.15rem;font-family:var(--ff-title);font-weight:600;flex:none}
+
+</style>
+
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ece6dc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141a24" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Espa&#231;os">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="icones/icone-apple-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icones/icone-192.png">
+</head>
+<body>
+<div id="app"></div>
+<div class="bar" id="bar" hidden><div class="bar-in"><div id="barTxt"></div><button class="btn" id="barBtn">Confirmar agendamento</button></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+// ---------- Agendamento de Espa\u00e7os \u00b7 interface (embed da p\u00e1gina /espacos) \u00b7 ESP-2026-12-02-A ----------
+// Fala com o c\u00f3digo da p\u00e1gina por postMessage: {tipo:'chamar', id, metodo, dados} -> {tipo:'resposta', id, dados}
+
+// ---------- ponte com a p\u00e1gina ----------
+const API = (() => {
+  let seq = 0; const esperando = new Map(); let aoConfig = null;
+  window.addEventListener("message", ev => {
+    const m = ev.data || {};
+    if (m.tipo === "resposta" && esperando.has(m.id)) { esperando.get(m.id)(m.dados || {ok:false, erro:"Resposta vazia."}); esperando.delete(m.id); }
+    if (m.tipo === "config" && aoConfig) aoConfig(m.dados || {});
+  });
+  return {
+    chamar(metodo, dados){
+      return new Promise(res => {
+        const id = ++seq; esperando.set(id, res);
+        window.parent.postMessage({tipo:"chamar", id, metodo, dados}, "*");
+        setTimeout(() => { if (esperando.has(id)) { esperando.delete(id); res({ok:false, erro:"A conex\u00e3o demorou demais. Tente de novo."}); } }, 40000);
+      });
+    },
+    avisar(tipo, dados){ window.parent.postMessage({tipo, dados}, "*"); },
+    aoConfig(fn){ aoConfig = fn; }
+  };
+})();
+
+// ---------- dados (v\u00eam do servidor) ----------
+let CFG = null, EU = null, TOKEN = "", INST = "", HOJE = new Date(), HOJE_S = "";
+let ESPACOS = [], TURNOS = [], RECURSOS = [];
+let reservas = [];           // agenda (ativos) para o quadro e a maquete
+let MINHAS = null, PAINEL = null, PESSOAS = null;
+const MAQUETE_DE = "fatimacwb"; // a maquete 3D foi desenhada para esta institui\u00e7\u00e3o
+
+const DS = ["domingo","segunda-feira","ter\u00e7a-feira","quarta-feira","quinta-feira","sexta-feira","s\u00e1bado"];
+const DSC = ["dom","seg","ter","qua","qui","sex","s\u00e1b"];
+const MES = ["janeiro","fevereiro","mar\u00e7o","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+const ymd = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const addD = (d,n) => {const x=new Date(d); x.setDate(x.getDate()+n); return x};
+const fromY = s => {const [a,b,c]=s.split("-").map(Number); return new Date(a,b-1,c)};
+const diaN = d => d.getDate()===1?"1\u00ba":String(d.getDate());
+const longo = s => {const d=fromY(s); return DS[d.getDay()]+", "+diaN(d)+" de "+MES[d.getMonth()]};
+const cap = s => s.replace(/^./,c=>c.toUpperCase());
+const esp = id => ESPACOS.find(e=>e.id===id) || {id, nome:id, lot:null, g:""};
+const turno = id => TURNOS.find(t=>t.id===id) || {id, nome:id, h:""};
+const das = t => t.h ? "das "+t.h : "";
+const $ = s => document.querySelector(s);
+const esc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ativo = r => r.st==="ok" || r.st==="pend";
+const ocupado = (data,t,e) => reservas.find(r=>r.data===data&&r.turno===t&&r.esp===e&&ativo(r));
+const st = r => r.st||"ok";
+const STATUS = {ok:["free","Aprovado"], pend:["pend","Aguardando a secretaria"], no:["no","N\u00e3o aprovado"], cancel:["no","Cancelado"], cancelsec:["no","Cancelado pela secretaria"]};
+const tagSt = r => `<span class="tag ${STATUS[st(r)][0]}">${STATUS[st(r)][1]}</span>`;
+const mapa = r => ({id:r.id, data:r.data, turno:r.turno, esp:r.espaco, motivo:r.motivo, resp:r.nome||"", pastoral:r.pastoral||"", st:r.status==="cancel"&&r.cancelSec?"cancelsec":r.status,
+  rec:r.recursos||[], prot:r.protocolo||"", tel:r.telefone||"", email:r.email||"", qtd:r.qtd, obs:r.obs||"", minha:!!r.minha, motivoRecusa:r.motivoRecusa||""});
+const quem = r => r.resp ? r.resp+(r.pastoral?" \u00b7 "+r.pastoral:"") : (r.pastoral||"Outra pastoral");
+
+const S = {view:"carregando", tela:"login", acesso:"entrar", data:"", turno:"", sel:[], ultimo:null, cancelar:null, recusar:null, dentro:null,
+  semana:"", modo:"mapa", andar:"terreno", foco:null, erro:"", msg:"", ocupado:false, form:{}, editar:null, senhaNova:null, cancelarSec:null};
+
+// ---------- chamadas ----------
+async function chamar(metodo, dados){
+  S.ocupado = true; marcarOcupado();
+  const r = await API.chamar(metodo, Object.assign({token:TOKEN}, dados||{}));
+  S.ocupado = false; marcarOcupado();
+  if (!r.ok && /sess\u00e3o terminou/i.test(r.erro||"")) { sairLocal("Sua sess\u00e3o terminou. Entre de novo."); }
+  return r;
+}
+function marcarOcupado(){ document.body.classList.toggle("ocupado", S.ocupado); }
+function aplicarSessao(r){
+  CFG = r.config; EU = r.pessoa; HOJE_S = r.hoje; HOJE = fromY(r.hoje);
+  ESPACOS = CFG.espacos||[]; TURNOS = CFG.turnos||[]; RECURSOS = CFG.recursos||[];
+  if (!S.data || S.data < HOJE_S) S.data = ymd(addD(HOJE, 1));
+  if (!S.turno && TURNOS[0]) S.turno = TURNOS[0].id;
+  if (CFG.slug !== MAQUETE_DE) S.modo = "lista";
+  document.title = (CFG.titulo||"Espa\u00e7os")+" \u00b7 "+(CFG.curto||CFG.nome);
+}
+async function carregarAgenda(){
+  const r = await chamar("espAgenda", {de:HOJE_S, ate:ymd(addD(HOJE, (CFG.maxDias||120)))});
+  if (r.ok) reservas = r.reservas.map(mapa);
+  return r;
+}
+async function iniciarSessao(r){
+  aplicarSessao(r);
+  if (EU.senhaProvisoria) { S.view="senha"; S.msg=""; return render(); }
+  S.view = EU.papel==="secretaria" ? "sec" : "pessoa"; S.tela = "agendar";
+  await carregarAgenda();
+  if (S.view==="sec") await carregarPainel();
+  render();
+}
+async function carregarPainel(){
+  const r = await chamar("espPainel", {semana:S.semana||HOJE_S});
+  PAINEL = r.ok ? r : null; if (!r.ok) S.erro = r.erro;
+}
+function sairLocal(msg){
+  TOKEN = ""; EU = null; reservas = []; MINHAS = PAINEL = PESSOAS = null; S.sel = []; S.view = "login"; S.erro = msg||"";
+  API.avisar("esquecer", {});
+  render();
+}
+
+// ---------- telas de quem agenda ----------
+const IC = {
+  cal:'<svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>',
+  lista:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
+  painel:'<svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
+  pessoas:'<svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/></svg>',
+  chave:'<svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg>'
+};
+function marca(){
+  const m = (CFG && (CFG.marca || (CFG.curto||CFG.nome||"E")[0])) || "E";
+  return `<div class="brand"><span class="brand-mark" aria-hidden="true">${esc(m)}</span><span><b>${esc(CFG?CFG.titulo:"Espa\u00e7os")}</b><span>${esc(CFG?CFG.curto:"")}</span></span></div>`;
+}
+function lateral(){
+  const sec = EU.papel==="secretaria";
+  const at = k => (k===S.view || (S.view==="pessoa" && (k===S.tela||(k==="agendar"&&S.tela==="ok")))) ? ' aria-current="page"' : "";
+  return `<aside class="side">${marca()}
+    <nav class="nav" aria-label="Menu">
+      <button data-tela="agendar"${at("agendar")}>${IC.cal}Agendar espa\u00e7o</button>
+      <button data-tela="minhas"${at("minhas")}>${IC.lista}Meus agendamentos</button>
+      ${sec?`<button data-view="sec"${at("sec")}>${IC.painel}Painel da secretaria</button>
+      <button data-view="pessoas"${at("pessoas")}>${IC.pessoas}Pessoas com acesso</button>`:""}
+      ${EU&&EU.compartilhado?"":`<button data-view="senha"${at("senha")}>${IC.chave}Minha senha</button>`}
+    </nav>
+    <div class="side-foot">
+      <div class="who"><span class="avatar" aria-hidden="true">${esc((EU.nome||"?")[0])}</span><span><strong>${esc(EU.nome)}</strong><br><span class="muted">${esc(sec?"Secretaria":(EU.pastoral||""))}</span></span></div>
+      <button class="link" id="sair" style="justify-self:start;margin-left:6px">Sair</button>
+    </div>
+  </aside>`;
+}
+function aviso(){ return (S.erro?`<p class="warn" role="alert">${esc(S.erro)}</p>`:"")+(S.msg?`<p class="okmsg" role="status">${esc(S.msg)}</p>`:""); }
+function telaCarregando(txt){ return `<div class="login-wrap"><section class="card login"><p class="muted">${esc(txt||"Carregando...")}</p></section></div>`; }
+function telaLogin(){
+  if (CFG && CFG.autoCadastro) return telaLoginAberto();
+  return `<div class="login-wrap"><form class="card login" id="fLogin" aria-labelledby="tLogin" novalidate>
+    ${marca()}
+    <h1 id="tLogin">Agendar um espa\u00e7o</h1>
+    <p class="muted">Entre com o e-mail (ou o usu\u00e1rio) e a senha que a secretaria cadastrou para voc\u00ea.</p>
+    ${aviso()}
+    <label for="lEmail">E-mail ou usu\u00e1rio<input id="lEmail" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label for="lSenha">Senha<input id="lSenha" type="password" autocomplete="current-password" required></label>
+    <button class="btn" id="entrar" type="submit">Entrar</button>
+    <p class="muted" style="font-size:.85rem">Ainda n\u00e3o tem acesso ou esqueceu a senha? Fale com a secretaria${CFG&&CFG.curto?" do "+esc(CFG.curto.split(" \u00b7 ")[0]):""}.</p>
+  </form></div>`;
+}
+// institui\u00e7\u00e3o que liberou o cadastro pr\u00f3prio: a pessoa cria o acesso com nome + senha de 4 a 6 n\u00fameros (18/12/2026)
+function telaLoginAberto(){
+  const criar = S.acesso==="criar";
+  const sec = CFG&&CFG.curto ? " do "+esc(CFG.curto.split(" \u00b7 ")[0]) : "";
+  return `<div class="login-wrap"><section class="card login" aria-labelledby="tLogin">
+    ${marca()}
+    <h1 id="tLogin">Agendar um espa\u00e7o</h1>
+    <div class="seg" role="group" aria-label="Acesso" style="justify-self:start"><button type="button" data-acesso="entrar" aria-pressed="${!criar}">J\u00e1 tenho acesso</button><button type="button" data-acesso="criar" aria-pressed="${criar}">Criar acesso</button></div>
+    ${criar?`<form id="fCriar" novalidate style="display:grid;gap:16px">
+      <p class="muted">Escreva o seu nome e crie uma senha de 4 a 6 n\u00fameros.</p>
+      ${aviso()}
+      <label for="cNome">Nome completo<input id="cNome" type="text" maxlength="60" autocomplete="name"></label>
+      <label for="cGrupo">Pastoral, movimento ou grupo (opcional)<input id="cGrupo" type="text" maxlength="80"></label>
+      <label for="cSenha">Senha (4 a 6 n\u00fameros)<input id="cSenha" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+      <label for="cSenha2">Repita a senha<input id="cSenha2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+      <button class="btn" id="criar" type="submit">Criar acesso e entrar</button>
+    </form>`:`<form id="fLogin" novalidate style="display:grid;gap:16px">
+      <p class="muted">Entre com o nome e a senha que voc\u00ea criou. Quem foi cadastrado pela secretaria entra com o e-mail ou o usu\u00e1rio.</p>
+      ${aviso()}
+      <label for="lEmail">Nome, e-mail ou usu\u00e1rio<input id="lEmail" type="text" autocomplete="username" spellcheck="false" required></label>
+      <label for="lSenha">Senha<input id="lSenha" type="password" autocomplete="current-password" required></label>
+      <button class="btn" id="entrar" type="submit">Entrar</button>
+    </form>`}
+    <p class="muted" style="font-size:.85rem">Esqueceu a senha? Fale com a secretaria${sec}.</p>
+  </section></div>`;
+}
+function telaSenha(){
+  const primeira = EU && EU.senhaProvisoria;
+  const curta = EU && EU.auto; // quem criou o pr\u00f3prio acesso usa senha de 4 a 6 n\u00fameros
+  const corpo = `<form class="card" id="fSenha" style="max-width:520px;display:grid;gap:14px" novalidate>
+    ${aviso()}
+    <label for="sAtual">${primeira?"Senha provis\u00f3ria (enviada pela secretaria)":"Senha atual"}<input id="sAtual" type="password" autocomplete="current-password"></label>
+    <label for="sNova">${curta?"Senha nova (4 a 6 n\u00fameros)":"Senha nova (pelo menos 8 caracteres)"}<input id="sNova" type="password" autocomplete="new-password" ${curta?'inputmode="numeric" maxlength="6" data-num':'minlength="8"'}></label>
+    <label for="sNova2">Repita a senha nova<input id="sNova2" type="password" autocomplete="new-password" ${curta?'inputmode="numeric" maxlength="6" data-num':'minlength="8"'}></label>
+    <button class="btn" type="submit">${primeira&&!curta?"Criar minha senha":"Trocar a senha"}</button>
+  </form>`;
+  if (primeira) return `<div class="login-wrap"><div style="display:grid;gap:16px;max-width:520px;width:100%">${marca()}<h1>${curta?"Troque a sua senha":"Crie a sua senha"}</h1><p class="muted">${curta?"Troque a senha provis\u00f3ria por uma senha nova, de 4 a 6 n\u00fameros.":"\u00c9 o seu primeiro acesso. Troque a senha provis\u00f3ria por uma senha s\u00f3 sua."}</p>${corpo}</div></div>`;
+  return cabecalho("Minha senha","A senha vale s\u00f3 para voc\u00ea. Se esquecer, a secretaria gera uma nova.")+corpo;
+}
+function cabecalho(titulo, sub, extra){
+  return `<div class="head"><div><div class="eyebrow">${esc(CFG.nome)}</div><h1>${titulo}</h1>${sub?`<p>${sub}</p>`:""}</div>${extra||""}</div>`;
+}
+function etapas(){
+  const passo = S.sel.length ? 4 : 3;
+  const it = (n,t) => `<li class="${n<passo?"done":n===passo?"now":""}"><span class="n">${n<passo?"\u2713":n}</span>${t}</li>`;
+  return `<ol class="steps" aria-label="Etapas">${it(1,"Dia")}${it(2,"Turno")}${it(3,"Espa\u00e7o")}${it(4,"Detalhes")}</ol>`;
+}
+function cardEsp(e){
+  const o=ocupado(S.data,S.turno,e.id); const on=S.sel.includes(e.id);
+  return `<button class="space" data-esp="${e.id}" aria-pressed="${on}" ${o?"disabled":""}>
+    <span class="name">${esc(e.nome)}</span>
+    <span class="meta">${e.lot?"Lota\u00e7\u00e3o "+e.lot.toLocaleString("pt-BR")+" pessoas":"&nbsp;"}</span>
+    <span class="foot">${o?`<span class="tag busy">Ocupado \u00b7 ${esc(o.motivo)}</span>`:`<span class="tag free">${on?"Selecionado":"Livre"}</span>`}${mtn(e.id)}</span>
+  </button>`;
+}
+function mtn(id){
+  return `<span class="mtn" aria-label="${TURNOS.map(t=>t.nome+" "+(ocupado(S.data,t.id,id)?"ocupado":"livre")).join(", ")}">${TURNOS.map(t=>`<i class="${ocupado(S.data,t.id,id)?"b":""}" aria-hidden="true">${esc(t.nome[0])}</i>`).join("")}</span>`;
+}
+function telaAgendar(){
+  const ini = S.data && S.data > ymd(addD(HOJE,27)) ? fromY(S.data) : HOJE;
+  const dias = Array.from({length:28},(_,i)=>addD(ini,i)).filter(d=>ymd(d)<=ymd(addD(HOJE,CFG.maxDias||120)));
+  const grupos = [...new Set(ESPACOS.map(e=>e.g))];
+  const igreja = ESPACOS.filter(e=>e.g==="Igreja");
+  const f = S.form;
+  const temSagrado = S.sel.some(id=>esp(id).g==="Igreja");
+  return cabecalho("Agendar um espa\u00e7o", S.modo==="mapa"?"Escolha o dia e o turno, toque no espa\u00e7o na maquete e confirme.":"Escolha o dia e o turno, marque o espa\u00e7o e confirme.", etapas())+`
+  ${aviso()}
+  <section class="card" aria-labelledby="hQuando">
+    <div class="card-head"><h2 id="hQuando">Quando</h2><span class="muted">${cap(longo(S.data))} \u00b7 ${esc(turno(S.turno).nome)}, ${esc(das(turno(S.turno)))}</span></div>
+    <div class="quando">
+      <div style="min-width:0"><div class="rot">Dia</div><div class="days" role="group" aria-label="Dias">${dias.map(d=>{const k=ymd(d);return `<button class="day" data-dia="${k}" aria-pressed="${k===S.data}"><small>${DSC[d.getDay()]}</small><b>${d.getDate()}</b><span>${MES[d.getMonth()].slice(0,3)}</span></button>`}).join("")}</div>
+        <label class="outro-dia" for="fDia">Outro dia<input id="fDia" type="date" min="${HOJE_S}" max="${ymd(addD(HOJE,CFG.maxDias||120))}" value="${S.data}"></label></div>
+      <div><div class="rot">Turno</div><div class="seg" role="group" aria-label="Turnos">${TURNOS.map(x=>`<button data-turno="${x.id}" aria-pressed="${x.id===S.turno}">${esc(x.nome)}<small>${esc(x.h)}</small></button>`).join("")}</div></div>
+    </div>
+  </section>
+  <section aria-labelledby="hEsp" style="display:grid;gap:14px">
+    <div class="card-head"><h2 id="hEsp">Espa\u00e7os</h2>
+      ${CFG.slug===MAQUETE_DE?`<div class="seg" role="group" aria-label="Como ver os espa\u00e7os"><button data-modo="mapa" aria-pressed="${S.modo==="mapa"}">Maquete 3D</button><button data-modo="lista" aria-pressed="${S.modo==="lista"}">Lista</button></div>`:""}
+    </div>
+    ${S.modo==="mapa"?`<div class="maq-wrap"><div class="mapa" id="mapa"></div><aside class="quadro" id="quadro" aria-live="polite">${quadroHTML()}</aside></div>
+    <div class="legenda"><span><i style="background:var(--free)"></i>Livre</span><span><i style="background:var(--busy)"></i>Ocupado</span><span><i style="background:var(--navy)"></i>Selecionado</span><span>Arraste para girar, use dois dedos para aproximar e toque num espa\u00e7o.</span></div>
+    ${S.andar==="terreno"&&igreja.length?`<div class="group"><h3>Santu\u00e1rio e capelas</h3><div class="grid">${igreja.map(e=>cardEsp(e)).join("")}</div>${CFG.regras?`<p class="muted" style="font-size:.85rem;margin:10px 0 0">${esc(CFG.regras)}</p>`:""}</div>`:""}
+    `:grupos.map(g=>`<div class="group"><h3>${esc(g==="Igreja"?"Santu\u00e1rio e capelas":g)}</h3><div class="grid">${ESPACOS.filter(e=>e.g===g).map(e=>cardEsp(e)).join("")}</div>${g==="Igreja"&&CFG.regras?`<p class="muted" style="font-size:.85rem;margin:10px 0 0">${esc(CFG.regras)}</p>`:""}</div>`).join("")}
+  </section>
+  <section class="card" aria-labelledby="hDet">
+    <div class="card-head"><h2 id="hDet">Detalhes do uso</h2></div>
+    <div class="form">
+      <label for="fMotivo" class="full">Atividade<input id="fMotivo" maxlength="160" placeholder="Ex.: Encontro de pais da catequese" value="${esc(f.motivo||"")}"></label>
+      <label for="fGrupo">Pastoral, movimento ou grupo<input id="fGrupo" maxlength="80" value="${esc(f.pastoral!=null?f.pastoral:(EU.compartilhado?"":(EU.pastoral||"")))}"></label>
+      <label for="fQtd">N\u00famero aproximado de pessoas<input id="fQtd" type="number" min="1" inputmode="numeric" value="${esc(f.qtd||"")}"></label>
+      <label for="fTel">${EU.auto||EU.compartilhado?"Telefone para contato (\u00e9 por ele que a secretaria fala com voc\u00ea)":"Telefone para contato"}<input id="fTel" type="tel" maxlength="40" value="${esc(f.tel!=null?f.tel:(EU.telefone||""))}"></label>
+      ${RECURSOS.length?`<fieldset class="full" style="border:0;padding:0;margin:0;display:grid;gap:8px"><legend style="font-size:.82rem;font-weight:600;color:var(--muted);padding:0;margin-bottom:8px">Vai precisar de algum recurso?</legend>
+        <div class="recursos">${RECURSOS.map(r=>`<label class="chk"><input type="checkbox" name="rec" value="${esc(r)}"${(f.rec||[]).includes(r)?" checked":""}>${esc(r)}</label>`).join("")}</div></fieldset>`:""}
+      <label for="fObs" class="full">Observa\u00e7\u00e3o para a secretaria (opcional)<textarea id="fObs" maxlength="800" placeholder="Ex.: chegamos \u00e0s 7h30 para arrumar as cadeiras">${esc(f.obs||"")}</textarea></label>
+    </div>
+    ${temSagrado&&CFG.regras?`<p class="muted" style="font-size:.85rem">${esc(CFG.regras)}</p>`:""}
+    <div id="lotWarn"></div>
+  </section>`;
+}
+function telaOk(){
+  const u = S.ultimo; const sec = u.reservas[0] && u.reservas[0].st==="ok";
+  return cabecalho(sec?"Agendado":"Pedido enviado")+`<section class="card" aria-labelledby="tOk" style="max-width:640px">
+    <span class="ok" aria-hidden="true">\u2713</span>
+    <h2 id="tOk">${sec?"Agendado, ":"Pedido enviado, "}${esc(EU.compartilhado&&u.reservas[0]&&u.reservas[0].pastoral?u.reservas[0].pastoral:EU.nome.split(" ")[0])}</h2>
+    <p class="prot">Protocolo ${esc(u.protocolo)}</p>
+    <div class="list">${u.reservas.map(r=>`<div class="row"><div><strong>${esc(esp(r.esp).nome)}</strong><br><span class="muted">${longo(r.data)} \u00b7 ${esc(das(turno(r.turno)))}</span></div>${tagSt(r)}</div>`).join("")}</div>
+    ${u.reservas[0].rec.length?`<p class="muted">Recursos pedidos: ${u.reservas[0].rec.map(esc).join(", ")}.</p>`:""}
+    <p>${sec?"O agendamento j\u00e1 est\u00e1 confirmado na agenda.":"O espa\u00e7o fica separado na agenda enquanto a secretaria analisa o pedido. O uso vale depois da aprova\u00e7\u00e3o. Acompanhe a resposta em Meus agendamentos."}</p>
+    <div class="chips"><button class="btn" data-tela="agendar">Agendar outro espa\u00e7o</button><button class="btn ghost" data-tela="minhas">Ver meus agendamentos</button></div>
+  </section>`;
+}
+function telaMinhas(){
+  if (!MINHAS) return cabecalho("Meus agendamentos")+`<p class="muted">Carregando...</p>`;
+  const futuras = MINHAS.filter(r=>r.data>=HOJE_S), passadas = MINHAS.filter(r=>r.data<HOJE_S).reverse();
+  const linha = (r, podeCancelar) => `<div class="row"><div><span class="prot">${esc(r.prot)}</span><br><strong>${esc(esp(r.esp).nome)}</strong> \u00b7 ${esc(r.motivo)}<br><span class="muted">${longo(r.data)} \u00b7 ${esc(turno(r.turno).nome)}, ${esc(das(turno(r.turno)))}</span>${r.st==="no"&&r.motivoRecusa?`<br><span class="muted">Motivo: ${esc(r.motivoRecusa)}</span>`:""}</div>
+    <span class="confirm">${tagSt(r)}${!podeCancelar||!ativo(r)?"":S.cancelar===r.id?`<span class="confirm">Cancelar este agendamento? <button class="btn danger" data-cancelok="${r.id}">Sim, cancelar</button><button class="link" data-cancelno>Manter</button></span>`:`<button class="btn ghost" data-cancel="${r.id}">Cancelar</button>`}</span>
+  </div>`;
+  return cabecalho("Meus agendamentos","Para mudar o hor\u00e1rio, cancele e agende de novo. O espa\u00e7o fica livre na hora. Se a atividade j\u00e1 estava combinada com a secretaria, avise a secretaria tamb\u00e9m.")+aviso()+`<section class="list" style="max-width:820px">${futuras.length?futuras.map(r=>linha(r,true)).join(""):`<p class="muted">Voc\u00ea n\u00e3o tem agendamentos daqui para frente.</p>`}</section>
+  ${passadas.length?`<section class="section" style="max-width:820px"><h2>\u00daltimos 30 dias</h2><div class="list">${passadas.map(r=>linha(r,false)).join("")}</div></section>`:""}`;
+}
+
+// ---------- telas da secretaria ----------
+function botoesDecisao(r){
+  if(S.recusar===r.id) return `<span class="confirm recusa"><label for="motR" class="sr">Motivo</label><input id="motR" maxlength="300" placeholder="Motivo (vai para quem pediu)"><button class="btn danger" data-recusaok="${r.id}">Recusar</button><button class="link" data-recusano>Voltar</button></span>`;
+  return `<button class="btn" data-aprovar="${r.id}">Aprovar</button><button class="btn ghost" data-recusar="${r.id}">Recusar</button>`;
+}
+function telaSec(){
+  if (!PAINEL) return cabecalho("Painel da secretaria")+aviso()+`<p class="muted">Carregando...</p>`;
+  const ini = fromY(PAINEL.inicio); const dias = Array.from({length:7},(_,i)=>addD(ini,i));
+  const doSem = PAINEL.semana.map(mapa);
+  const usados = ESPACOS.filter(e=>doSem.some(r=>r.esp===e.id));
+  const linhas = usados.length?usados:[];
+  const pend = PAINEL.pendentes.map(mapa);
+  const mesmoMes = dias[0].getMonth()===dias[6].getMonth();
+  const tit = diaN(dias[0])+(mesmoMes?"":" de "+MES[dias[0].getMonth()])+" a "+diaN(dias[6])+" de "+MES[dias[6].getMonth()];
+  const semAtual = PAINEL.inicio <= HOJE_S && HOJE_S <= PAINEL.fim;
+  const evSec = r => `<div class="ev ${st(r)==="pend"?"pend":""}"><span class="pt">${esc(turno(r.turno).nome)}</span><strong>${esc(r.motivo)}</strong><span class="muted">${esc(das(turno(r.turno)))} \u00b7 ${esc(quem(r))}${st(r)==="pend"?" \u00b7 aguardando":""}</span>
+    ${S.cancelarSec===r.id?`<span class="confirm" style="margin-top:4px">Cancelar? <button class="btn danger mini" data-seccancelok="${r.id}">Sim</button><button class="link" data-seccancelno>N\u00e3o</button></span>`:(r.data>=HOJE_S?`<button class="link mini" data-seccancel="${r.id}">Cancelar</button>`:"")}</div>`;
+  return cabecalho("Semana de "+tit,"Pedidos para aprovar, tudo o que est\u00e1 agendado e o relat\u00f3rio da semana.",`<div class="seg" role="group" aria-label="Semana"><button data-sem="-7">Anterior</button><button data-sem="0" aria-pressed="${semAtual}">Esta semana</button><button data-sem="7">Pr\u00f3xima</button></div>`)+aviso()+`
+  <div class="kpis">
+    <div class="kpi"><b>${pend.length}</b><span>aguardando aprova\u00e7\u00e3o</span></div>
+    <div class="kpi"><b>${doSem.length}</b><span>agendamentos na semana</span></div>
+    <div class="kpi"><b>${usados.length}</b><span>espa\u00e7os em uso</span></div>
+    <div class="kpi"><b>${ESPACOS.length-usados.length}</b><span>espa\u00e7os livres a semana toda</span></div>
+  </div>
+  <section class="section" aria-labelledby="hPend"><h2 id="hPend">Pedidos para aprovar</h2>
+    <div class="pedidos">${pend.length?pend.map(r=>`<div class="pedido"><div><span class="prot">${esc(r.prot)}</span><br><strong>${esc(esp(r.esp).nome)}</strong> \u00b7 ${esc(r.motivo)}<br><span class="muted">${longo(r.data)} \u00b7 ${esc(turno(r.turno).nome)}, ${esc(das(turno(r.turno)))} \u00b7 ${esc(quem(r))}${r.qtd?" \u00b7 "+r.qtd+" pessoas":""}${r.tel?" \u00b7 "+esc(r.tel):""}${r.rec.length?" \u00b7 Recursos: "+r.rec.map(esc).join(", "):""}${r.obs?"<br>Obs.: "+esc(r.obs):""}</span></div><div class="acoes">${botoesDecisao(r)}</div></div>`).join(""):`<p class="muted">Nenhum pedido esperando. Tudo em dia.</p>`}</div>
+  </section>
+  ${linhas.length?`<div class="tablewrap"><table>
+    <thead><tr><th>Espa\u00e7o</th>${dias.map(d=>`<th>${DSC[d.getDay()]} ${d.getDate()}</th>`).join("")}</tr></thead>
+    <tbody>${linhas.map(e=>`<tr><td class="sp">${esc(e.nome)}${e.lot?`<br><span class="muted" style="font-weight:400;font-size:.72rem">at\u00e9 ${e.lot.toLocaleString("pt-BR")} pessoas</span>`:""}</td>${dias.map(d=>{const rs=doSem.filter(r=>r.esp===e.id&&r.data===ymd(d));
+      return `<td><div class="cell">${rs.map(evSec).join("")}</div></td>`}).join("")}</tr>`).join("")}</tbody>
+  </table></div>`:`<p class="muted">Nenhum espa\u00e7o agendado nesta semana.</p>`}
+  <div class="two">
+    <section class="section" aria-labelledby="hAg"><h2 id="hAg">Agenda no Google</h2>
+      ${PAINEL.agendaLink?`<p class="muted">Para ver os agendamentos no Google Agenda: no computador, abra o Google Agenda, clique em "+" ao lado de "Outras agendas", escolha "Do URL" e cole o endere\u00e7o abaixo. A agenda se atualiza sozinha, mas o Google pode levar algumas horas para mostrar as mudan\u00e7as. Para ver na hora, use este painel.</p>
+      <div class="copiar"><input id="icsLink" readonly value="${esc(PAINEL.agendaLink)}" aria-label="Endere\u00e7o da agenda"><button class="btn ghost" data-copiar="icsLink">Copiar</button></div>
+      <p class="muted" style="font-size:.8rem">Este endere\u00e7o \u00e9 s\u00f3 da secretaria. N\u00e3o publique.</p>`:`<p class="muted">A agenda do Google ainda n\u00e3o foi ligada. Fale com a Comunica\u00e7\u00e3o Inteligente.</p>`}
+    </section>
+    <section class="section" aria-labelledby="hRel"><div class="card-head"><h2 id="hRel">Relat\u00f3rio da semana</h2><button class="btn ghost" id="pdf">Imprimir ou salvar em PDF</button></div>
+      <div class="mail" id="relatorio"><div class="mail-h"><span><strong>${esc(CFG.nomeSecretaria||"Secretaria")}</strong></span><span>Espa\u00e7os agendados \u00b7 semana de ${tit}</span></div>
+      <div class="mail-b">${dias.map(d=>{const rs=doSem.filter(r=>r.data===ymd(d)).sort((a,b)=>TURNOS.findIndex(t=>t.id===a.turno)-TURNOS.findIndex(t=>t.id===b.turno));
+        return `<div><strong>${cap(longo(ymd(d)))}</strong>${rs.length?`<ul>${rs.map(r=>`<li>${esc(cap(das(turno(r.turno))))} \u00b7 ${esc(esp(r.esp).nome)} \u00b7 ${esc(r.motivo)} (${esc(quem(r))})${st(r)==="pend"?" \u00b7 aguardando aprova\u00e7\u00e3o":""}</li>`).join("")}</ul>`:`<p class="muted">Sem agendamentos</p>`}</div>`}).join("")}
+      </div></div>
+    </section>
+  </div>`;
+}
+function telaPessoas(){
+  if (!PESSOAS) return cabecalho("Pessoas com acesso")+aviso()+`<p class="muted">Carregando...</p>`;
+  const ed = S.editar==null ? null : (PESSOAS.find(p=>p.id===S.editar) || {});
+  const nova = S.senhaNova;
+  const msgAcesso = !nova ? "" : nova.compartilhado
+    ? `Ol\u00e1! Este \u00e9 o acesso "${nova.nome}" para agendar os espa\u00e7os do ${CFG.nome}:\n${CFG.link||""}\n\nUsu\u00e1rio: ${nova.email}\nSenha: ${nova.senha}\n\nO acesso \u00e9 o mesmo para todos. Ao agendar, escreva o nome do seu grupo e um telefone para contato. A resposta da secretaria aparece em Meus agendamentos. \ud83d\ude0a`
+    : `Ol\u00e1, ${nova.nome.split(" ")[0]}! Este \u00e9 o seu acesso para agendar os espa\u00e7os do ${CFG.nome}:\n${CFG.link||""}\n\n${nova.email?"E-mail: "+nova.email:"Nome: "+nova.nome}\nSenha provis\u00f3ria: ${nova.senha}\n\n${nova.auto?"Ao entrar, voc\u00ea cria uma senha nova de 4 a 6 n\u00fameros.":"No primeiro acesso, voc\u00ea cria a sua pr\u00f3pria senha."} \ud83d\ude0a`;
+  return cabecalho("Pessoas com acesso","Cadastre quem pode pedir espa\u00e7os: coordenadores de pastoral, movimentos e grupos. Quem foi cadastrado pela secretaria entra com o e-mail e a senha dele. Os acessos compartilhados (pastorais, movimentos e grupos) s\u00e3o usados por v\u00e1rias pessoas com o mesmo usu\u00e1rio e a mesma senha."+(CFG.autoCadastro?" Quem criou o pr\u00f3prio acesso pelo link entra com o nome e a senha que escolheu.":""),`<button class="btn" data-novapessoa>Cadastrar pessoa</button>`)+aviso()+`
+  ${nova?`<section class="card" style="max-width:720px;display:grid;gap:10px" aria-labelledby="hNova"><h2 id="hNova">Acesso de ${esc(nova.nome)}</h2>
+    <p>${nova.compartilhado?"Senha":"Senha provis\u00f3ria"}: <strong class="prot" style="font-size:1.1rem">${esc(nova.senha)}</strong></p>
+    <p class="muted">Ela aparece s\u00f3 agora. Copie a mensagem abaixo e mande pelo WhatsApp para quem vai usar este acesso.</p>
+    <textarea id="msgAcesso" readonly rows="7">${esc(msgAcesso)}</textarea>
+    <div class="chips"><button class="btn" data-copiar="msgAcesso">Copiar mensagem</button><button class="link" data-fecharsenha>Fechar</button></div></section>`:""}
+  ${ed?`<form class="card" id="fPessoa" style="max-width:720px" novalidate><div class="card-head"><h2>${ed.id?"Editar cadastro":"Cadastrar pessoa"}</h2></div>
+    <div class="form">
+      <label for="pNome">Nome<input id="pNome" maxlength="100" value="${esc(ed.nome||"")}" required></label>
+      <label for="pEmail">${ed.auto?"E-mail (opcional: esta pessoa entra com o nome)":"E-mail ou usu\u00e1rio"}<input id="pEmail" type="text" autocapitalize="none" spellcheck="false" maxlength="120" value="${esc(ed.email||"")}"${ed.auto?"":" required"}></label>
+      <label for="pPast">Pastoral, movimento ou grupo<input id="pPast" maxlength="80" value="${esc(ed.pastoral||"")}"></label>
+      <label for="pTel">Telefone<input id="pTel" type="tel" maxlength="40" value="${esc(ed.telefone||"")}"></label>
+      <label for="pPapel">Acesso<select id="pPapel"><option value="pessoa"${ed.papel!=="secretaria"?" selected":""}>Pede espa\u00e7os</option><option value="secretaria"${ed.papel==="secretaria"?" selected":""}>Secretaria (aprova e cadastra)</option></select></label>
+      ${ed.id?`<label class="chk" style="align-self:end"><input type="checkbox" id="pAtivo"${ed.ativo!==false?" checked":""}>Acesso ativo</label>`:""}
+    </div>
+    <div class="chips" style="margin-top:14px"><button class="btn" type="submit">${ed.id?"Salvar":"Cadastrar e gerar senha"}</button>${ed.id?`<button class="btn ghost" type="button" data-gerarsenha="${ed.id}">Gerar senha nova</button>`:""}<button class="link" type="button" data-cancelaredit>Cancelar</button></div>
+  </form>`:""}
+  <section class="list" style="max-width:920px">${PESSOAS.length?PESSOAS.map(p=>`<div class="row"><div><strong>${esc(p.nome)}</strong>${p.papel==="secretaria"?` <span class="tag pend">Secretaria</span>`:""}${p.compartilhado?` <span class="tag free">Acesso compartilhado</span>`:""}${p.auto?` <span class="tag free">Criou o pr\u00f3prio acesso</span>`:""}${p.ativo?"":` <span class="tag no">Sem acesso</span>`}<br><span class="muted">${esc(p.email||(p.auto?"entra com o nome":""))}${p.pastoral?" \u00b7 "+esc(p.pastoral):""}${p.telefone?" \u00b7 "+esc(p.telefone):""}${p.senhaProvisoria?(p.auto?" \u00b7 ainda n\u00e3o trocou a senha provis\u00f3ria":" \u00b7 ainda n\u00e3o criou a senha"):""}</span></div>
+    <button class="btn ghost" data-editar="${p.id}">Editar</button></div>`).join(""):`<p class="muted">Ningu\u00e9m cadastrado ainda.</p>`}</section>`;
+}
+
+// ---------- quadro de hor\u00e1rios ao lado da maquete ----------
+const ESP_ANDAR = {terreno:["santuario","capsant","capbat","capalmas"], terreo:["cat1","cat2","cat3","cat4","cat5","cat6","cat7","cat8","audit"], superior:["salao","cozinha","churras"]};
+function slotHTML(id, data, t, compacto){
+  const o = ocupado(data, t, id), atual = data===S.data && t===S.turno, on = atual && S.sel.includes(id);
+  const tt = turno(t);
+  if(o) return `<span class="slot busy${atual?" atual":""}" title="${esc(o.motivo)} \u00b7 ${esc(quem(o))}">${compacto?"Ocupado":esc(o.motivo)}</span>`;
+  if(data < HOJE_S) return `<span class="slot passou">\u00b7</span>`;
+  return `<button class="slot${on?" on":""}${atual?" atual":""}" data-slot="${id}|${data}|${t}" aria-label="${esc(esp(id).nome)}, ${longo(data)}, ${esc(tt.nome)} ${esc(tt.h)}: ${on?"selecionado":"livre"}">${on?"Escolhido":"Livre"}</button>`;
+}
+function quadroHTML(){
+  if(S.foco){
+    const e = esp(S.foco), dias = Array.from({length:7}, (_,i)=>ymd(addD(fromY(S.data), i)));
+    const n = dias.reduce((a,d)=>a+TURNOS.filter(t=>!ocupado(d,t.id,S.foco)).length, 0);
+    return `<div><div class="eyebrow">Hor\u00e1rios da sala</div><h3>${esc(e.nome)}</h3><p class="sub">${e.lot?"Lota\u00e7\u00e3o "+e.lot.toLocaleString("pt-BR")+" pessoas \u00b7 ":""}${n} de ${7*TURNOS.length} turnos livres nos pr\u00f3ximos 7 dias</p></div>
+      <table class="qtab"><thead><tr><th></th>${TURNOS.map(t=>`<th>${esc(t.nome)}<br>${esc(t.h)}</th>`).join("")}</tr></thead>
+      <tbody>${dias.map(d=>{const x=fromY(d); return `<tr><td class="dia">${DSC[x.getDay()]} ${diaN(x)}<span>${MES[x.getMonth()].slice(0,3)}</span></td>${TURNOS.map(t=>`<td>${slotHTML(S.foco,d,t.id,false)}</td>`).join("")}</tr>`}).join("")}</tbody></table>
+      <p class="sub">Toque num hor\u00e1rio livre para escolher. <button class="link" data-qfechar>Ver todos os espa\u00e7os do dia</button></p>`;
+  }
+  const ids = (ESP_ANDAR[S.andar] || []).filter(id=>ESPACOS.some(e=>e.id===id));
+  return `<div><div class="eyebrow">Hor\u00e1rios do dia</div><h3>${cap(longo(S.data))}</h3><p class="sub">Toque no nome para ver a semana do espa\u00e7o.</p></div>
+    <div class="qlinha cab"><span>Espa\u00e7o</span>${TURNOS.map(t=>`<span>${esc(t.nome)}</span>`).join("")}</div>
+    ${ids.map(id=>`<div class="qlinha"><button class="nm" data-qfoco="${id}" title="${esc(esp(id).nome)}">${esc(esp(id).nome.replace(/^Sala (de|das) /,"").replace(/ do Sal\u00e3o$/,""))}</button>${TURNOS.map(t=>slotHTML(id,S.data,t.id,true)).join("")}</div>`).join("")}`;
+}
+function atualizaQuadro(){ const q = document.getElementById("quadro"); if(q) q.innerHTML = quadroHTML() }
+
+// ---------- maquete 3D em corte (medidas da planta PTPID de 28/09/2026: prancha 1 = terreno, prancha 5 = sal\u00e3o) ----------
+const Maq = (() => {
+  // prancha 1: 1 px \u2248 0,107 m (calibrado pela \u00e1rea do sal\u00e3o t\u00e9rreo, 904,64 m\u00b2); prancha 5: 1 px \u2248 0,043 m
+  const S1 = 0.1067, C1 = [800,680], S5 = 0.0429;
+  const r1 = (x0,x1,y0,y1) => ({x:((x0+x1)/2-C1[0])*S1, z:((y0+y1)/2-C1[1])*S1, w:(x1-x0)*S1, d:(y1-y0)*S1});
+  const r5 = (cx,cy) => (x0,x1,y0,y1) => ({x:((x0+x1)/2-cx)*S5, z:((y0+y1)/2-cy)*S5, w:(x1-x0)*S5, d:(y1-y0)*S5});
+  const T = r5(392,662), U = r5(1107,662);
+  const ANDARES = ["terreno","terreo","superior"];
+  const CENAS = {
+    terreno: {titulo:"Terreno", curto:"Terreno", sub:"Toque no Sal\u00e3o Paroquial para entrar", zoom:126, itens:[
+      {g:r1(300,1255,220,1170), tipo:"base"},
+      {g:r1(882,1247,532,1065), h:11, tipo:"predio", acao:"igreja", rot:"Santu\u00e1rio"},
+      {g:r1(1132,1188,1092,1148), h:24, tipo:"predio"},
+      {g:r1(352,545,712,1125), h:8, tipo:"predio", acao:"terreo", rot:"Sal\u00e3o Paroquial"},
+      {g:r1(350,612,430,640), h:4.5, tipo:"predio"},
+      {g:r1(330,750,235,430), h:7, tipo:"predio"},
+      {g:r1(750,1015,222,332), h:7, tipo:"predio"},
+      {g:r1(612,1215,445,555), h:4, tipo:"predio"},
+      {g:r1(1065,1215,355,450), h:4, tipo:"predio"},
+      {g:r1(1015,1250,222,345)},
+      {g:r1(750,1060,345,445)}
+    ]},
+    terreo: {titulo:"Sal\u00e3o \u00b7 t\u00e9rreo", curto:"T\u00e9rreo", sub:"Catequese e audit\u00f3rio", zoom:33, itens:[
+      {g:T(155,630,150,1175), tipo:"base"},
+      {g:T(155,390,150,262), tipo:"sala"}, {g:T(155,390,262,375), tipo:"sala"},
+      {g:T(155,390,375,490), esp:"cat1", rot:"Catequese 1", movel:"aula"},
+      {g:T(155,390,490,605), esp:"cat2", rot:"Catequese 2", movel:"aula"},
+      {g:T(155,390,605,718), esp:"cat3", rot:"Catequese 3", movel:"aula"},
+      {g:T(155,390,718,833), esp:"cat4", rot:"Catequese 4", movel:"aula"},
+      {g:T(155,390,833,1175), esp:"audit", rot:"Audit\u00f3rio", movel:"auditorio"},
+      {g:T(455,630,150,262), tipo:"sala"}, {g:T(455,630,262,375), tipo:"sala"},
+      {g:T(455,630,375,490), esp:"cat5", rot:"Catequese 5", movel:"aula"},
+      {g:T(455,630,490,605), esp:"cat6", rot:"Catequese 6", movel:"aula"},
+      {g:T(455,630,718,833), esp:"cat7", rot:"Catequese 7", movel:"aula"},
+      {g:T(455,630,833,948), esp:"cat8", rot:"Catequese 8", movel:"aula"}
+    ]},
+    superior: {titulo:"Sal\u00e3o \u00b7 andar de cima", curto:"Andar de cima", sub:"Eventos, cozinha e churrasqueira", zoom:42, itens:[
+      {g:U(875,1340,150,1175), tipo:"base"},
+      {g:U(885,1165,210,380), esp:"cozinha", rot:"Cozinha", movel:"cozinha"},
+      {g:U(1215,1340,150,245), esp:"churras", rot:"Churrasqueira", movel:"churras"},
+      {g:U(1215,1340,245,385), tipo:"sala"},
+      {g:U(875,1340,385,1060), esp:"salao", rot:"Sal\u00e3o de Eventos", movel:"eventos"},
+      {g:U(875,990,1060,1175), tipo:"sala"}
+    ]}
+  };
+  let renderer, camera, controls, scene, sol, host, layer, ro, cenaAtual, itens = [], labels = [], alvos = [];
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || "#999";
+  const estado = id => ocupado(S.data,S.turno,id) ? "busy" : S.sel.includes(id) ? "on" : "free";
+  const mat = () => new THREE.MeshStandardMaterial({roughness:.92, metalness:0});
+
+  function caixa(grp, w, h, d, x, y, z, papel){
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat());
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true; m.userData.papel = papel; grp.add(m); return m;
+  }
+  function cilindro(grp, r, h, x, y, z, papel){
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,20), mat());
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true; m.userData.papel = papel; grp.add(m); return m;
+  }
+  // paredes de casa de bonecas: altas no fundo (-z, -x), baixas na frente (+z, +x), para ver dentro
+  function paredes(grp, w, d){
+    const t = .16, H = 2.6, h = .45;
+    caixa(grp, w, H, t, 0, H/2, -d/2, "parede");
+    caixa(grp, t, H, d, -w/2, H/2, 0, "parede");
+    caixa(grp, w, h, t, 0, h/2, d/2, "parede");
+    caixa(grp, t, h, d, w/2, h/2, 0, "parede");
+  }
+  function moveis(grp, tipo, w, d){
+    if(tipo==="aula"){ // mesa da catequista no fundo + carteiras em grade
+      caixa(grp, 1.5, .75, .7, 0, .375, -d/2+1, "movel");
+      const cols = Math.max(2, Math.floor((w-1.2)/1.3)), rows = Math.max(2, Math.floor((d-2.6)/1.3));
+      for(let i=0;i<cols;i++) for(let j=0;j<rows;j++)
+        caixa(grp, .55, .45, .5, -w/2+.9+i*((w-1.8)/(cols-1||1)), .225, -d/2+2.3+j*((d-3.2)/(rows-1||1)), "movel");
+    }
+    if(tipo==="auditorio"){ // palco no fundo e fileiras de cadeiras
+      caixa(grp, w-.8, .5, 2.6, 0, .25, -d/2+1.6, "movel");
+      for(let j=0;j<7;j++) for(let i=0;i<10;i++){ if(i===5) continue;
+        caixa(grp, .5, .45, .5, -w/2+.8+i*((w-1.6)/9), .225, -d/2+4.2+j*1.15, "movel") }
+    }
+    if(tipo==="eventos"){ // mesas redondas e um pequeno palco
+      caixa(grp, 6, .45, 2.4, 0, .225, -d/2+1.6, "movel");
+      for(let i=0;i<4;i++) for(let j=0;j<5;j++) cilindro(grp, .8, .75, -w/2+2.8+i*((w-5.6)/3), .375, -d/2+5.5+j*((d-8)/4), "movel");
+    }
+    if(tipo==="cozinha"){ caixa(grp, w-.6, .9, .7, 0, .45, -d/2+.5, "movel"); caixa(grp, w*.5, .9, 1, 0, .45, .6, "movel") }
+    if(tipo==="churras"){ caixa(grp, 1.6, 1.1, .8, -w/2+1.1, .55, -d/2+.6, "movel"); caixa(grp, 2, .75, .9, .4, .375, .8, "movel") }
+    if(tipo==="quadra"){ // traves e linha central, bem discretas
+      caixa(grp, .12, 1.2, 3, -w/2+.6, .6, 0, "movel"); caixa(grp, .12, 1.2, 3, w/2-.6, .6, 0, "movel"); caixa(grp, .08, .02, d-1, 0, .07, 0, "movel");
+    }
+  }
+  const NEUTRO = {parede:"#e6dfd2", p1:"#e2dccf", p2:"#d6cfc0", xadrez:1};
+  function salaNaPlanta(grp, it, w, d){ // a sala no estilo ilustrado, dentro da planta do andar
+    const c = PAL[it.movel] || NEUTRO, H = 2.6, t = .14;
+    LEVE = true; piso(grp, w, d, c);
+    pc(grp, w, H, t, 0, H/2, -d/2+t/2, c.parede); pc(grp, t, H, d, -w/2+t/2, H/2, 0, c.parede);
+    pc(grp, w, .4, t, 0, .2, d/2-t/2, "#efe9de"); pc(grp, t, .4, d, w/2-t/2, .2, 0, "#efe9de");
+    if(PAL[it.movel]) decorar(grp, it.movel, w-t, d-t, H);
+    LEVE = false;
+    if(!it.esp) return null;
+    const f = .32, y = .075; // faixa de livre/ocupado/selecionado rente \u00e0s paredes
+    const a = caixa(grp, w-2*t, .05, f, 0, y, d/2-t-f/2, "piso"); caixa(grp, f, .05, d-2*t, w/2-t-f/2, y, 0, "piso");
+    caixa(grp, w-2*t, .05, f, 0, y, -d/2+t+f/2, "piso"); caixa(grp, f, .05, d-2*t, -w/2+t+f/2, y, 0, "piso");
+    return a;
+  }
+  // ---------- terreno ilustrado (refer\u00eancia: igrejinha isom\u00e9trica creme com telhado azul-ard\u00f3sia) ----------
+  const TC = {parede:"#efe1c6", rodape:"#d9c6a3", friso:"#f7efe0", telhado:"#7d91a3", telhado2:"#6f8396", vidro:"#5f7d96", porta:"#a86e3c",
+              grama:"#b4c97f", borda:"#e6d9bf", borda2:"#d3c3a4", copa:"#93b45a", copa2:"#7c9f47", tronco:"#8a5a3a", poste:"#55606a", luz:"#f6d77a", piso:"#e9dfcb"};
+  function ptri(grp, vao, comp, alt, x, y, z, cor, cumeeiraEmZ){ // telhado de duas \u00e1guas (prisma)
+    const sh = new THREE.Shape(); sh.moveTo(-vao/2,0); sh.lineTo(vao/2,0); sh.lineTo(0,alt); sh.lineTo(-vao/2,0);
+    const geo = new THREE.ExtrudeGeometry(sh, {depth:comp, bevelEnabled:false}); geo.translate(0,0,-comp/2);
+    const m = new THREE.Mesh(geo, mat()); m.material.color.set(cor); if(m.material.color.convertSRGBToLinear) m.material.color.convertSRGBToLinear();
+    if(!cumeeiraEmZ) m.rotation.y = Math.PI/2;
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true; m.userData.fixo = true; grp.add(m); return m;
+  }
+  function ppir(grp, r, alt, x, y, z, cor){ // flecha da torre (pir\u00e2mide de 4 faces)
+    const m = new THREE.Mesh(new THREE.ConeGeometry(r, alt, 4), mat()); m.material.color.set(cor); if(m.material.color.convertSRGBToLinear) m.material.color.convertSRGBToLinear();
+    m.rotation.y = Math.PI/4; m.position.set(x,y,z); m.castShadow = true; m.userData.fixo = true; grp.add(m); return m;
+  }
+  function cruz(grp, x, y, z, s){ pc(grp, .35*s, 2.4*s, .35*s, x, y+1.2*s, z, TC.friso); pc(grp, 1.4*s, .35*s, .35*s, x, y+1.65*s, z, TC.friso) }
+  function janelaArco(grp, x, y, z, larg, alt, naFrenteZ){ // janela em arco numa fachada (+z ou +x)
+    const e = .12;
+    if(naFrenteZ){ pc(grp, larg+.3, alt+.3, e, x, y, z, TC.friso, false); pc(grp, larg, alt, e+.04, x, y, z, TC.vidro, false);
+      const c = pcil(grp, larg/2+.15, e, x, y+alt/2, z, TC.friso); c.rotation.x = Math.PI/2; const v = pcil(grp, larg/2, e+.04, x, y+alt/2, z, TC.vidro); v.rotation.x = Math.PI/2 }
+    else { pc(grp, e, alt+.3, larg+.3, x, y, z, TC.friso, false); pc(grp, e+.04, alt, larg, x, y, z, TC.vidro, false);
+      pcil(grp, larg/2+.15, e, x, y+alt/2, z, TC.friso, true); pcil(grp, larg/2, e+.04, x, y+alt/2, z, TC.vidro, true) }
+  }
+  function fachadas(grp, w, d, h, passo, jAlt){ // janelas nas duas faces que a c\u00e2mera v\u00ea (+x e +z)
+    const y = Math.min(h*.55, h-jAlt/2-1.2);
+    for(let x=-w/2+passo/2+.8; x<w/2-1; x+=passo) janelaArco(grp, x, y, d/2+.02, 1.4, jAlt, true);
+    for(let z=-d/2+passo/2+.8; z<d/2-1; z+=passo) janelaArco(grp, w/2+.02, y, z, 1.4, jAlt, false);
+  }
+  function predioIlustrado(grp, it){
+    const w = it.g.w, d = it.g.d;
+    let h = it.h;
+    if(h>=20){ // torre do sino (mais alta que o telhado da igreja, como na refer\u00eancia)
+      h = h*1.45;
+      const s = Math.min(w,d);
+      pc(grp, w, h, d, 0, h/2, 0, TC.parede); pc(grp, w+.5, 1.2, d+.5, 0, .6, 0, TC.rodape);
+      [h*.4, h*.72].forEach(y=>pc(grp, w+.4, .45, d+.4, 0, y, 0, TC.friso));
+      janelaArco(grp, 0, h*.85, d/2+.02, s*.32, s*.45, true); janelaArco(grp, w/2+.02, h*.85, 0, s*.32, s*.45, false);
+      const ro = pcil(grp, s*.18, .2, 0, h*.56, d/2+.05, TC.vidro); ro.rotation.x = Math.PI/2;
+      pc(grp, w+.6, .5, d+.6, 0, h+.25, 0, TC.friso);
+      ppir(grp, s*.85, s*2.3, 0, h+.5+s*1.15, 0, TC.telhado);
+      cruz(grp, 0, h+.5+s*2.3, 0, s/3.5);
+      return;
+    }
+    pc(grp, w, h, d, 0, h/2, 0, TC.parede);
+    pc(grp, w+.3, 1, d+.3, 0, .5, 0, TC.rodape);
+    pc(grp, w+.3, .4, d+.3, 0, h-.2, 0, TC.friso);
+    const emZ = d >= w, vao = emZ ? w : d, comp = emZ ? d : w, alt = Math.min(vao*.38, it.acao==="igreja" ? 10 : 7);
+    ptri(grp, vao+1.2, comp+1.2, alt, 0, h, 0, it.acao==="igreja" ? TC.telhado : TC.telhado2, emZ);
+    const jAlt = Math.min(h*.45, it.acao==="igreja" ? 5 : 2.6);
+    fachadas(grp, w, d, h, it.acao==="igreja" ? 6 : 4.5, jAlt);
+    if(it.acao==="igreja"){ // porta principal com escada na frente (+z) e cruz no alto
+      pc(grp, 3.4, 5, .3, 0, 3.1, d/2+.1, TC.friso); pc(grp, 2.8, 4.4, .4, 0, 2.8, d/2+.15, TC.porta);
+      const a = pcil(grp, 1.4, .4, 0, 5, d/2+.15, TC.porta); a.rotation.x = Math.PI/2;
+      for(let k=0;k<3;k++) pc(grp, 6-k*.8, .35, 1.2-k*.35, 0, .175+k*.35, d/2+.75-k*.18, TC.borda);
+      cruz(grp, 0, h+alt, emZ ? d/2-.6 : 0, 1.6);
+    }
+  }
+  function baseIlustrada(grp, it, todos){
+    const w = it.g.w, d = it.g.d;
+    pc(grp, w+3, 2.2, d+3, 0, -1.1, 0, TC.borda, false);
+    for(let x=-w/2-1.5+1.6; x<w/2+1.5; x+=3.2) pc(grp, 2.9, .9, .1, x, -1.6, d/2+1.52, TC.borda2, false); // blocos de pedra
+    for(let z=-d/2-1.5+1.6; z<d/2+1.5; z+=3.2) pc(grp, .1, .9, 2.9, w/2+1.52, -1.6, z, TC.borda2, false);
+    pc(grp, w+1.6, .5, d+1.6, 0, -.25, 0, TC.borda, false);
+    pc(grp, w, .12, d, 0, -.06, 0, TC.grama, false);
+    // \u00e1rvores e postes no contorno, longe dos pr\u00e9dios e das \u00e1reas agend\u00e1veis
+    const ocupa = todos.filter(o=>o.tipo!=="base").map(o=>({x:o.g.x-it.g.x, z:o.g.z-it.g.z, w:o.g.w/2+2.5, d:o.g.d/2+2.5}));
+    const livre = (x,z) => !ocupa.some(o=>Math.abs(x-o.x)<o.w && Math.abs(z-o.z)<o.d);
+    let k = 0;
+    const ponto = (x,z) => { if(!livre(x,z)) return; k++;
+      if(k%4===0){ pcil(grp, .18, 4.2, x, 2.1, z, TC.poste); pbola(grp, .45, x, 4.4, z, TC.luz) ; return }
+      pcil(grp, .35, 2.4, x, 1.2, z, TC.tronco);
+      if(k%2) pbola(grp, 2, x, 4, z, k%3 ? TC.copa : TC.copa2, 1, 1.5, 1);
+      else { const c = new THREE.Mesh(new THREE.ConeGeometry(2, 5.5, 14), mat()); c.material.color.set(TC.copa2); if(c.material.color.convertSRGBToLinear) c.material.color.convertSRGBToLinear(); c.position.set(x,4.6,z); c.castShadow = true; c.userData.fixo = true; grp.add(c) }
+    };
+    for(let x=-w/2+3; x<w/2-2; x+=9){ ponto(x, -d/2+3); ponto(x, d/2-3) }
+    for(let z=-d/2+12; z<d/2-10; z+=9){ ponto(-w/2+3, z); ponto(w/2-3, z) }
+  }
+  function construir(nome){
+    scene = new THREE.Scene();
+    const plano = nome==="terreno";
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb8a888, plano ? .75 : .7));
+    sol = new THREE.DirectionalLight(0xfff6ea, plano ? .75 : .6); plano ? sol.position.set(30,70,45) : sol.position.set(14,45,30); sol.castShadow = true;
+    const ext = nome==="terreno" ? 70 : 30;
+    Object.assign(sol.shadow.camera, {left:-ext, right:ext, top:ext, bottom:-ext, near:1, far:200});
+    sol.shadow.mapSize.set(2048,2048); sol.shadow.radius = 4; sol.shadow.bias = -.0005;
+    scene.add(sol);
+    alvos = []; itens = CENAS[nome].itens.map(it => {
+      const grp = new THREE.Group(); grp.position.set(it.g.x, 0, it.g.z); grp.userData = it;
+      if(it.tipo==="base"){ if(nome==="terreno") baseIlustrada(grp, it, CENAS[nome].itens); else caixa(grp, it.g.w+1.2, .5, it.g.d+1.2, 0, -.25, 0, "base") }
+      else if(it.tipo==="predio"){ predioIlustrado(grp, it) }
+      else { // sala (agend\u00e1vel ou n\u00e3o): piso + paredes em corte + m\u00f3veis
+        if(nome!=="terreno"){ it._piso = salaNaPlanta(grp, it, it.g.w, it.g.d) }
+        else {
+          const piso = caixa(grp, it.g.w-.1, .06, it.g.d-.1, 0, .03, 0, it.esp ? "piso" : "pisoNeutro");
+          if(it.movel) moveis(grp, it.movel, it.g.w, it.g.d);
+          it._piso = piso;
+        }
+      }
+      scene.add(grp); it._grp = grp;
+      grp.traverse(o => { if(o.isMesh && (it.esp || it.acao)) { o.userData.item = it; alvos.push(o) } });
+      return it;
+    });
+    pintar();
+    camera.zoom = 1; enquadrar(nome);
+    labels.forEach(l=>l.remove());
+    labels = itens.filter(it=>it.rot).map(it => {
+      const b = document.createElement("button");
+      b.className = "lbl"; b.textContent = it.rot; b._it = it;
+      if(it.esp) b.dataset.mfoco = it.esp; else b.dataset.andarlbl = it.acao;
+      layer.appendChild(b); return b;
+    });
+    pintarLabels();
+  }
+  // ---------- vista "por dentro": a sala em corte, ilustrada (estilo da refer\u00eancia da sala de aula isom\u00e9trica) ----------
+  const PAL = {
+    aula:      {parede:"#a9cbdb", p1:"#9c7552", p2:"#88643f", base:"#d9d2c5"},
+    auditorio: {parede:"#e8dccb", p1:"#7d5f47", p2:"#71543e", base:"#d9d2c5"},
+    eventos:   {parede:"#dccaa9", p1:"#c9a57a", p2:"#bb966a", base:"#d9d2c5"},
+    cozinha:   {parede:"#cfdfe2", p1:"#e6e3dc", p2:"#bfbab0", xadrez:1, base:"#d9d2c5"},
+    churras:   {parede:"#e2cba6", p1:"#cfc6b8", p2:"#beb3a2", base:"#d9d2c5"}
+  };
+  const TEM_DENTRO = id => { const it = acharItem(id); return !!(it && PAL[it.movel]) };
+  function acharItem(id){ for(const n of ANDARES){ const it = CENAS[n].itens.find(i=>i.esp===id); if(it) return it } return null }
+  let zIn = 12;
+  function pc(grp, w, h, d, x, y, z, cor, sombra){ // pe\u00e7a com cor fixa
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat());
+    m.material.color.set(cor); if(m.material.color.convertSRGBToLinear) m.material.color.convertSRGBToLinear();
+    m.position.set(x,y,z); m.castShadow = sombra!==false; m.receiveShadow = true; m.userData.fixo = true; grp.add(m); return m;
+  }
+  function pcil(grp, r, h, x, y, z, cor, deitado){
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,24), mat());
+    m.material.color.set(cor); if(m.material.color.convertSRGBToLinear) m.material.color.convertSRGBToLinear();
+    if(deitado) m.rotation.z = Math.PI/2;
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true; m.userData.fixo = true; grp.add(m); return m;
+  }
+  function pbola(grp, r, x, y, z, cor, sx, sy, sz){
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r,16,12), mat());
+    m.material.color.set(cor); if(m.material.color.convertSRGBToLinear) m.material.color.convertSRGBToLinear();
+    m.scale.set(sx||1, sy||1, sz||1); m.position.set(x,y,z); m.castShadow = true; m.userData.fixo = true; grp.add(m); return m;
+  }
+  const PERNA = "#2b2b2b";
+  let LEVE = false; // true na planta do andar: menos pe\u00e7as por sala
+  function mesaEscolar(g, x, z){ // tampo, gaveta e p\u00e9s finos; aluno olha para o quadro (-x)
+    if(LEVE){ pc(g, .55, .3, .62, x, .6, z, "#e2a55c"); pc(g, .4, .45, .4, x+.5, .225, z, "#d18d43"); pc(g, .05, .4, .4, x+.68, .6, z, "#c47f38"); return }
+    pc(g, .55, .04, .62, x, .72, z, "#e2a55c");
+    pc(g, .45, .14, .56, x, .62, z, "#d18d43");
+    for(const [a,b] of [[-.24,-.27],[.24,-.27],[-.24,.27],[.24,.27]]) pc(g, .03, .7, .03, x+a, .35, z+b, PERNA);
+    const cx = x+.5; // cadeira atr\u00e1s da mesa
+    pc(g, .4, .04, .4, cx, .45, z, "#e2a55c"); pc(g, .04, .36, .38, cx+.2, .68, z, "#d18d43");
+    for(const [a,b] of [[-.17,-.17],[.17,-.17],[-.17,.17],[.17,.17]]) pc(g, .025, .45, .025, cx+a, .22, z+b, PERNA);
+  }
+  function janela(g, cx, z, y, larg){ // na parede do fundo (-z), com cortinas
+    pc(g, larg+.12, 1.42, .06, cx, y, z+.03, "#f4f1ea", false);
+    pc(g, larg, 1.3, .07, cx, y, z+.04, "#dcecf4", false);
+    pc(g, .04, 1.3, .09, cx, y, z+.05, "#f4f1ea", false); pc(g, larg, .04, .09, cx, y+.25, z+.05, "#f4f1ea", false);
+    pc(g, larg+.25, .05, .16, cx, y-.7, z+.08, "#f4f1ea");
+    pc(g, .32, 1.85, .08, cx-larg/2-.12, y-.08, z+.14, "#f3e6c4"); pc(g, .32, 1.85, .08, cx+larg/2+.12, y-.08, z+.14, "#f3e6c4");
+  }
+  function planta(g, x, z){
+    if(LEVE){ pcil(g, .17, .34, x, .17, z, "#b56a45"); pbola(g, .28, x, .7, z, "#3f7a3a", 1, 1.5, 1); return }
+    pcil(g, .17, .34, x, .17, z, "#b56a45");
+    [[0,.75,0,1.2],[.12,.62,.08,.9],[-.1,.6,-.06,.9],[.04,.95,-.08,.8],[-.05,.9,.1,.8]].forEach(([a,b,c,s])=>pbola(g,.2*s,x+a,b,z+c,"#3f7a3a",1,1.5,1));
+  }
+  function relogio(g, x, y, z){ if(LEVE) return; pcil(g, .2, .05, x, y, z, "#fbfbf8", true); pc(g, .02, .14, .02, x+.03, y+.05, z, "#222"); pc(g, .02, .02, .12, x+.03, y, z+.05, "#222") }
+  function luminaria(g, x, z, comp){ if(LEVE) return; pc(g, comp, .05, .26, x, 2.42, z, "#e7e3da"); pc(g, .01, .3, .01, x-comp/3, 2.6, z, "#888"); pc(g, .01, .3, .01, x+comp/3, 2.6, z, "#888") }
+  function piso(g, w, d, c){ // tacos: cada quadrado com 3 r\u00e9guas, alternando a dire\u00e7\u00e3o
+    const t = LEVE ? Math.max(1.2, Math.max(w,d)/16) : Math.max(.6, Math.max(w,d)/34), nx = Math.ceil(w/t), nz = Math.ceil(d/t), r = t/3;
+    for(let i=0;i<nx;i++) for(let j=0;j<nz;j++){
+      const x0 = -w/2+i*t, z0 = -d/2+j*t, pw = Math.min(t, w-i*t), pd = Math.min(t, d-j*t), vira = (i+j)%2;
+      if(c.xadrez || LEVE){ pc(g, pw-.012, .04, pd-.012, x0+pw/2, .02, z0+pd/2, vira ? c.p1 : c.p2, false); continue }
+      for(let k=0;k<3;k++){
+        const cor = k%2 ? c.p1 : c.p2;
+        if(vira){ const zz = Math.min(r, pd-k*r); if(zz>0) pc(g, pw-.012, .04, zz-.012, x0+pw/2, .02, z0+k*r+zz/2, cor, false) }
+        else { const xx = Math.min(r, pw-k*r); if(xx>0) pc(g, xx-.012, .04, pd-.012, x0+k*r+xx/2, .02, z0+pd/2, cor, false) }
+      }
+    }
+  }
+  function decorar(g, tipo, w, d, H){
+    const zF = -d/2, xE = -w/2; // face interna da parede do fundo e da esquerda
+    if(tipo==="aula"){
+      const nJ = Math.max(1, Math.floor(w/3.2));
+      for(let k=0;k<nJ;k++) janela(g, -w/2+1.4+(k+.5)*(w-1.4)/nJ, zF, 1.55, 1.5);
+      for(let x=-w/2+.6; x<w/2-.3; x+=.7) pc(g, .3, .18, .04, x, 2.55, zF+.02, "#eef4f6", false);
+      const lq = Math.min(3.4, d*.7);
+      pc(g, .06, 1.3, lq+.14, xE+.03, 1.5, 0, "#b98a52"); pc(g, .07, 1.15, lq, xE+.04, 1.5, 0, "#4d5a46");
+      pc(g, .16, .04, lq, xE+.09, .88, 0, "#b98a52");
+      [["#f2c14e",-.1],["#e57a5a",.15],["#7cc0d8",.4],["#9fd07a",-.35]].forEach(([cor,dy],i)=>pc(g, .02, .13, .13, xE+.05, 1.6+dy, -lq/2-.25-(i%2)*.18, cor, false));
+      relogio(g, xE+.03, 2.25, lq/2+.55);
+      pc(g, .04, .5, .38, xE+.03, 2.3, -lq/2+.2, "#2b2b2b", false); pc(g, .045, .4, .3, xE+.035, 2.3, -lq/2+.2, "#f1ede4", false);
+      pc(g, 1.15, .05, .6, xE+1.1, .74, 0, "#c98f4f"); pc(g, 1.05, .6, .5, xE+1.1, .4, 0, "#b77d40");
+      for(let x=xE+2.4; x<w/2-.7; x+=1.45) for(let z=-d/2+1; z<d/2-.6; z+=1.25) mesaEscolar(g, x, z);
+      pc(g, .75, 1.85, .4, w/2-.55, .93, zF+.22, "#d9c4a3"); [.45,.95,1.45].forEach(y=>pc(g, .7, .03, .02, w/2-.55, y, zF+.43, "#b8a283", false));
+      pcil(g, .14, .32, w/2-.2, .16, zF+.7, "#8d9497");
+      planta(g, xE+.35, zF+.4);
+      luminaria(g, 0, -d/6, 1.7); luminaria(g, 0, d/6, 1.7);
+    }
+    if(tipo==="auditorio"){
+      for(let z=-d/2+.3; z<d/2; z+=.32) pc(g, .04, H-.4, .18, xE+.03, (H-.4)/2+.15, z, "#b7875a", false);
+      pc(g, w-.4, .45, 2.4, 0, .225, zF+1.25, "#6b4a33");
+      const sh = Math.min(2, H-1), sy = H-sh/2-.25; pc(g, Math.min(4.6, w*.5), sh, .04, 0, sy, zF+.03, "#fbfaf6", false); pc(g, Math.min(4.8, w*.52), sh+.15, .03, 0, sy, zF+.015, "#2b2b2b", false);
+      pc(g, .6, 1.05, .45, w/2-1.4, .9, zF+1.3, "#5a3d2a");
+      for(let z=zF+3.3; z<d/2-.6; z+=1.0) for(let i=0;i<11;i++){ if(i===5) continue;
+        const x = -w/2+.8+i*((w-1.6)/10);
+        pc(g, .5, .42, .48, x, .21, z, "#2a4d78"); pc(g, .5, .5, .08, x, .55, z+.22, "#24436a");
+      }
+      luminaria(g, 0, 0, 2.4);
+    }
+    if(tipo==="eventos"){
+      const nJ = Math.max(2, Math.floor(d/4.5));
+      for(let k=0;k<nJ;k++){ const z = -d/2+2+(k+.5)*(d-2.5)/nJ;
+        const jy = Math.min(1.8, H-.85); pc(g, .06, 1.6, 1.8, xE+.03, jy, z, "#f4f1ea", false); pc(g, .07, 1.45, 1.65, xE+.04, jy, z, "#dcecf4", false);
+        const ch = Math.min(2.1, H-.6); pc(g, .08, ch, .35, xE+.12, .6+ch/2, z-1.1, "#f3e6c4"); pc(g, .08, ch, .35, xE+.12, .6+ch/2, z+1.1, "#f3e6c4"); }
+      pc(g, 6, .45, 2.4, 0, .225, zF+1.3, "#9b7653");
+      for(let i=0;i<4;i++) for(let j=0;j<5;j++){
+        const x = -w/2+3+i*((w-6)/3), z = zF+5.6+j*((d-8)/4);
+        pcil(g, .85, .05, x, .75, z, "#fbfaf6"); pcil(g, .07, .72, x, .36, z, "#8a8a8a");
+        for(let k=0;k<6;k++){ const a = k*Math.PI/3, cx = x+Math.cos(a)*1.15, cz = z+Math.sin(a)*1.15;
+          pc(g, .38, .04, .38, cx, .45, cz, "#d7b88d"); pc(g, .38, .4, .04, x+Math.cos(a)*1.32, .66, z+Math.sin(a)*1.32, "#c9a57a").rotation.y = -a+Math.PI/2; }
+      }
+      planta(g, xE+.4, zF+.4); planta(g, w/2-.5, zF+.4);
+      for(let z=-d/3; z<=d/3; z+=d/3) luminaria(g, 0, z, 3);
+    }
+    if(tipo==="cozinha"){
+      for(let y=1.05; y<2.0; y+=.25) for(let x=-w/2+.15; x<w/2; x+=.5) pc(g, .48, .23, .02, x+.1, y, zF+.012, "#e9f0f1", false);
+      pc(g, w-.4, .86, .6, 0, .43, zF+.3, "#b9946a"); pc(g, w-.36, .05, .66, 0, .885, zF+.33, "#8f979b");
+      pc(g, 1.2, .9, .64, -w/4, .45, zF+.33, "#3a3a3a"); [[-.3,-.15],[.3,-.15],[-.3,.15],[.3,.15]].forEach(([a,b])=>pcil(g, .13, .03, -w/4+a, .92, zF+.33+b, "#1c1c1c"));
+      pc(g, 1.3, .5, .55, -w/4, 2.1, zF+.3, "#c9cdd0");
+      pc(g, w*.45, .6, .35, w/6, 1.95, zF+.18, "#c7a47a");
+      pc(g, .85, 1.95, .72, w/2-.6, .975, zF+.4, "#d6dadc"); pc(g, .03, .5, .02, w/2-.25, 1.25, zF+.77, "#9aa0a3", false);
+      pc(g, w*.42, .88, 1.1, 0, .44, .6, "#b9946a"); pc(g, w*.42+.06, .05, 1.16, 0, .9, .6, "#8f979b");
+      pcil(g, .12, .3, -.6, 1.07, .6, "#c86b4a"); pcil(g, .16, .18, .5, 1.01, .5, "#9aa0a3");
+      luminaria(g, 0, .6, 2);
+    }
+    if(tipo==="churras"){
+      pc(g, 1.7, .95, .85, -w/2+1.2, .475, zF+.45, "#a5513a"); pc(g, 1.4, .06, .6, -w/2+1.2, .98, zF+.45, "#2b2b2b");
+      pc(g, .9, .8, .6, -w/2+1.2, 1.4, zF+.35, "#a5513a"); pc(g, .45, .75, .4, -w/2+1.2, 2.17, zF+.3, "#a5513a");
+      pc(g, 2.1, .06, .9, .3, .75, .5, "#b98a52"); [[-.95,-.35],[.95,-.35],[-.95,.35],[.95,.35]].forEach(([a,b])=>pc(g, .06, .72, .06, .3+a, .36, .5+b, "#7a5a3a"));
+      pc(g, 2.1, .05, .32, .3, .45, -.25, "#b98a52"); pc(g, 2.1, .05, .32, .3, .45, 1.25, "#b98a52");
+      pc(g, 1.4, .82, .55, w/2-.9, .41, zF+.32, "#c9b08a");
+      planta(g, w/2-.35, d/2-.4);
+    }
+  }
+  function construirInterior(id){
+    const it = acharItem(id), w = it.g.w, d = it.g.d, c = PAL[it.movel], H = it.movel==="eventos"||it.movel==="auditorio" ? 3.4 : 2.8, t = .2;
+    scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb8a888, .7));
+    sol = new THREE.DirectionalLight(0xfff3e2, .6); sol.position.set(14,45,30); sol.castShadow = true;
+    const ext = Math.max(w,d);
+    Object.assign(sol.shadow.camera, {left:-ext, right:ext, top:ext, bottom:-ext, near:1, far:200});
+    sol.shadow.mapSize.set(2048,2048); sol.shadow.radius = 3; sol.shadow.bias = -.0006;
+    scene.add(sol);
+    const g = new THREE.Group(); scene.add(g);
+    itens = []; alvos = []; labels.forEach(l=>l.remove()); labels = [];
+    // base em volta (a "moldura" da maquete), piso, paredes altas no fundo e na esquerda, mureta na frente
+    pc(g, w+.9, .4, d+.9, 0, -.2, 0, c.base, false);
+    piso(g, w, d, c);
+    pc(g, w+t, H, t, t/2*0, H/2, -d/2-t/2, c.parede);
+    pc(g, t, H, d+t, -w/2-t/2, H/2, -t/2, c.parede);
+    pc(g, w+t, .06, t+.02, 0, H, -d/2-t/2, c.base); pc(g, t+.02, .06, d+t, -w/2-t/2, H, -t/2, c.base);
+    pc(g, w+2*t, .3, t, 0, .15, d/2+t/2, c.base); pc(g, t, .3, d, w/2+t/2, .15, 0, c.base);
+    pc(g, w, .12, .03, 0, .06, -d/2+.015, "#f4f1ea", false); pc(g, .03, .12, d, -w/2+.015, .06, 0, "#f4f1ea", false); // rodap\u00e9
+    decorar(g, it.movel, w, d, H);
+    zIn = Math.max(w, d*1.15)*.8 + 2.6;
+    pintarLabels();
+  }
+  function enquadrar(nome){
+    const z = nome.startsWith("in:") ? zIn : CENAS[nome].zoom, w = host.clientWidth, h = host.clientHeight, a = w/h;
+    const meio = a < 1 ? z/a*(nome==="terreno" ? .62 : .8) : z*.62; // no celular (retrato) abre mais
+    Object.assign(camera, {left:-meio*a, right:meio*a, top:meio, bottom:-meio});
+    camera.position.set(80, 78, 80); controls.target.set(0, nome==="terreno"?3:nome.startsWith("in:")?1.6:1, 0);
+    camera.updateProjectionMatrix(); controls.update();
+  }
+  function pintar(){
+    const cor = {base:css("--maq-base"), predio:css("--maq-predio"), parede:css("--maq-parede"), movel:css("--maq-movel"), pisoNeutro:css("--maq-piso")};
+    itens.forEach(it => it._grp.traverse(o => {
+      if(!o.isMesh || o.userData.fixo) return;
+      let c = cor[o.userData.papel] || cor.parede;
+      if(o.userData.papel==="piso"){ const e = estado(it.esp); c = e==="busy" ? css("--maq-ocup") : e==="on" ? css("--navy") : css("--maq-livre") }
+      if(o.userData.papel==="movel" && it.esp && estado(it.esp)==="on") c = css("--maq-movel");
+      o.material.color.set(c); if(o.material.color.convertSRGBToLinear) o.material.color.convertSRGBToLinear(); // cores do CSS s\u00e3o sRGB
+    }));
+  }
+  function pintarLabels(){
+    labels.forEach(b => {const it = b._it;
+      b.className = "lbl " + (it.esp ? estado(it.esp) : "bld") + (it.esp && S.foco===it.esp ? " foco" : "");
+      if(it.esp) b.setAttribute("aria-label", esp(it.esp).nome + ", " + ({busy:"ocupado",on:"selecionado",free:"livre"})[estado(it.esp)]);
+    });
+    const f = host && host.querySelector("#maqFoco"); if(!f) return;
+    if(!S.foco){ f.hidden = true; return }
+    const e = esp(S.foco), o = ocupado(S.data,S.turno,S.foco), on = S.sel.includes(S.foco);
+    f.hidden = false;
+    f.innerHTML = `<div><strong>${e.nome}</strong>${e.lot ? "Lota\u00e7\u00e3o " + e.lot.toLocaleString("pt-BR") + " pessoas \u00b7 " : ""}${o ? '<span style="color:var(--busy)">Ocupado: ' + esc(o.motivo) + "</span>" : on ? "Selecionado" : '<span style="color:var(--free)">Livre</span>'}</div>
+      <span class="chips foco-acoes">${!S.dentro && TEM_DENTRO(S.foco) ? `<button class="btn ghost" data-dentro="${S.foco}">Ver por dentro</button>` : ""}${o ? "" : `<button class="btn ${on ? "ghost" : ""}" data-mesp="${S.foco}">${on ? "Tirar da sele\u00e7\u00e3o" : "Escolher este espa\u00e7o"}</button>`}</span>`;
+  }
+  function desenhar(){
+    if(!renderer) return;
+    renderer.render(scene, camera);
+    const w = host.clientWidth, h = host.clientHeight, v = new THREE.Vector3();
+    labels.forEach(b => {const it = b._it;
+      v.set(it.g.x, it.tipo==="predio" ? it.h+1 : (cenaAtual==="terreno" ? 1.2 : 2.9), it.g.z).project(camera);
+      b.hidden = Math.abs(v.x)>1.05 || Math.abs(v.y)>1.05; b.style.left = ((v.x+1)/2*w)+"px"; b.style.top = ((1-v.y)/2*h)+"px"});
+  }
+  function tamanho(){ if(!host || !host.clientWidth) return; renderer.setSize(host.clientWidth, host.clientHeight, false); enquadrar(cenaAtual); desenhar() }
+  function acionar(it){
+    if(!it) return;
+    if(it.esp){ S.foco = it.esp; pintarLabels(); atualizaQuadro(); return desenhar() }
+    if(it.acao==="terreo"){ S.andar = "terreo"; S.foco = null; return render() }
+    if(it.acao==="igreja"){ const g = [...document.querySelectorAll(".group h3")].find(h=>h.textContent==="Santu\u00e1rio e capelas"); if(g) g.scrollIntoView({behavior:"smooth", block:"center"}) }
+  }
+  function toca(id){
+    if(ocupado(S.data,S.turno,id)) return;
+    S.sel = S.sel.includes(id) ? S.sel.filter(x=>x!==id) : [...S.sel,id];
+    atualiza(); atualizaBar();
+  }
+  function atualiza(){ atualizaQuadro(); if(!scene) return; pintar(); pintarLabels(); desenhar() }
+  function moldura(el){
+    el.innerHTML = S.dentro ? `<div class="maq-top"><div><h3>${esp(S.dentro).nome}</h3><p>Por dentro \u00b7 ilustra\u00e7\u00e3o, a arruma\u00e7\u00e3o pode mudar</p></div><button class="btn ghost" data-fora style="pointer-events:auto">Voltar</button></div><div class="maq-foco" id="maqFoco" hidden></div>` : `<div class="maq-top"><div><h3>${CENAS[S.andar].titulo}</h3><p>${CENAS[S.andar].sub}</p></div></div>
+      <div class="maq-foco" id="maqFoco" hidden></div>
+      <div class="maq-andar"><div class="seg" role="group" aria-label="Andar">${ANDARES.map(a=>`<button data-andar="${a}" aria-pressed="${a===S.andar}">${CENAS[a].curto}</button>`).join("")}</div></div>`;
+  }
+  function montar(el){
+    if(typeof THREE === "undefined"){ el.innerHTML = '<p class="muted" style="padding:16px">A maquete n\u00e3o carregou. Use a Lista.</p>'; return }
+    host = el; moldura(el);
+    if(!renderer){
+      renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+      renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      if("outputEncoding" in renderer) renderer.outputEncoding = THREE.sRGBEncoding;
+      camera = new THREE.OrthographicCamera(-1,1,1,-1,.1,800);
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      Object.assign(controls, {enablePan:false, minPolarAngle:.45, maxPolarAngle:1.15, minZoom:.7, maxZoom:3.5, enableDamping:false});
+      controls.addEventListener("change", desenhar);
+      let ini = null;
+      renderer.domElement.addEventListener("pointerdown", e => ini = [e.clientX, e.clientY]);
+      renderer.domElement.addEventListener("pointerup", e => {
+        if(!ini || Math.hypot(e.clientX-ini[0], e.clientY-ini[1]) > 6) return;
+        const r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+        ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1, y:-(e.clientY-r.top)/r.height*2+1}, camera);
+        const hit = ray.intersectObjects(alvos, false)[0];
+        if(S.dentro) return;
+        if(hit) acionar(hit.object.userData.item); else { S.foco = null; pintarLabels(); atualizaQuadro(); desenhar() }
+      });
+      ro = new ResizeObserver(tamanho);
+    }
+    layer = document.createElement("div"); el.appendChild(renderer.domElement); el.appendChild(layer);
+    layer.addEventListener("click", e => {
+      const a = e.target.closest("[data-andarlbl]"); if(a) return acionar(a._it);
+      const f = e.target.closest("[data-mfoco]"); if(f) acionar(f._it);
+    });
+    ro.disconnect(); ro.observe(el);
+    const chave = S.dentro ? "in:"+S.dentro : S.andar;
+    if(cenaAtual !== chave || !scene){ cenaAtual = chave; if(S.dentro) construirInterior(S.dentro); else construir(S.andar) }
+    else { labels.forEach(l=>layer.appendChild(l)); pintar(); pintarLabels() }
+    tamanho();
+  }
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => atualiza());
+  return {montar, atualiza, toca};
+})();
+
+// ---------- render e eventos ----------
+function render(){
+  const app=$("#app");
+  if (S.view==="carregando"){ app.innerHTML=telaCarregando(); $("#bar").hidden=true; return }
+  if (S.view==="semInst"){ app.innerHTML=telaCarregando(S.erro||"Endere\u00e7o incompleto. Use o link que a secretaria enviou."); $("#bar").hidden=true; return }
+  if (S.view==="login" || !EU){ app.innerHTML=telaLogin(); $("#bar").hidden=true; S.erro=""; return }
+  if (S.view==="senha" && EU.senhaProvisoria){ app.innerHTML=telaSenha(); $("#bar").hidden=true; S.erro=""; S.msg=""; return }
+  const corpo = S.view==="sec" ? telaSec() : S.view==="pessoas" ? telaPessoas() : S.view==="senha" ? telaSenha()
+    : S.tela==="ok" ? telaOk() : S.tela==="minhas" ? telaMinhas() : telaAgendar();
+  app.innerHTML = `<div class="shell">${lateral()}<main class="main"><div class="main-in">${corpo}</div></main></div>`;
+  S.erro=""; S.msg="";
+  const show = S.view==="pessoa" && S.tela==="agendar"; $("#bar").hidden=!show;
+  if(show) atualizaBar();
+  const m=document.getElementById("mapa"); if(m) Maq.montar(m);
+}
+function atualizaBar(){
+  const n=S.sel.length, t=turno(S.turno);
+  $("#barTxt").innerHTML = n?`${S.sel.map(id=>`<span class="chip">${esc(esp(id).nome)}</span>`).join("")}<span class="muted">${longo(S.data)} \u00b7 ${esc(t.nome)}, ${esc(das(t))}</span>`:`<span class="muted">Escolha pelo menos um espa\u00e7o livre${S.modo==="mapa"?" na maquete ou na lista":""}.</span>`;
+  $("#barBtn").disabled=!n||S.ocupado;
+  const q=Number(($("#fQtd")||{}).value||0); const pequeno=S.sel.map(esp).filter(e=>e.lot&&q>e.lot);
+  const w=$("#lotWarn"); if(w) w.innerHTML = pequeno.length?`<p class="warn">${pequeno.map(e=>esc(e.nome)+" comporta at\u00e9 "+e.lot.toLocaleString("pt-BR")+" pessoas").join("; ")}. Escolha um espa\u00e7o maior ou ajuste o n\u00famero.</p>`:"";
+}
+function guardaForm(){ // n\u00e3o perder o que a pessoa digitou quando a tela redesenha
+  if(!$("#fMotivo")) return;
+  S.form = {motivo:$("#fMotivo").value, pastoral:$("#fGrupo").value, qtd:$("#fQtd").value, tel:$("#fTel").value, obs:$("#fObs").value,
+    rec:[...document.querySelectorAll('input[name="rec"]:checked')].map(i=>i.value)};
+}
+function irPara(view, tela){ guardaForm(); S.view=view; if(tela) S.tela=tela; S.cancelar=null; S.recusar=null; S.cancelarSec=null; window.scrollTo(0,0); }
+function trocaDia(d){ guardaForm(); S.data=d; S.sel=S.sel.filter(id=>!ocupado(S.data,S.turno,id)); render() }
+
+async function abrirMinhas(){ irPara("pessoa","minhas"); MINHAS=null; render(); const r=await chamar("espMinhas"); MINHAS=r.ok?r.reservas.map(mapa):[]; if(!r.ok) S.erro=r.erro; render() }
+async function abrirAgendar(){ irPara("pessoa","agendar"); render(); await carregarAgenda(); S.sel=S.sel.filter(id=>!ocupado(S.data,S.turno,id)); if(S.view==="pessoa"&&S.tela==="agendar") render() }
+async function abrirSec(){ irPara("sec"); PAINEL=null; render(); await carregarPainel(); render() }
+async function abrirPessoas(){ irPara("pessoas"); PESSOAS=null; render(); const r=await chamar("espPessoas"); PESSOAS=r.ok?r.pessoas:[]; if(!r.ok) S.erro=r.erro; render() }
+
+document.addEventListener("click", async ev=>{
+  const b=ev.target.closest("button"); if(!b || (b.type==="submit" && b.closest("form"))) return;
+  if(S.ocupado && !b.dataset.copiar) return;
+  if(b.dataset.acesso){ S.acesso=b.dataset.acesso; S.erro=""; render(); const i=$(S.acesso==="criar"?"#cNome":"#lEmail"); if(i) i.focus(); return }
+  if(b.id==="sair"){ await chamar("espSair"); return sairLocal("") }
+  if(b.dataset.view==="sec") return abrirSec();
+  if(b.dataset.view==="pessoas") return abrirPessoas();
+  if(b.dataset.view==="senha"){ irPara("senha"); return render() }
+  if(b.dataset.tela==="minhas") return abrirMinhas();
+  if(b.dataset.tela==="agendar") return abrirAgendar();
+  if(b.dataset.dia) return trocaDia(b.dataset.dia);
+  if(b.dataset.turno){guardaForm();S.turno=b.dataset.turno;S.sel=S.sel.filter(id=>!ocupado(S.data,S.turno,id));return render()}
+  if(b.dataset.modo){guardaForm();S.modo=b.dataset.modo;return render()}
+  if(b.dataset.andar){guardaForm();S.andar=b.dataset.andar;S.foco=null;S.dentro=null;return render()}
+  if(b.dataset.dentro){guardaForm();S.dentro=b.dataset.dentro;S.foco=b.dataset.dentro;return render()}
+  if(b.hasAttribute("data-fora")){guardaForm();S.dentro=null;return render()}
+  if(b.dataset.mesp){Maq.toca(b.dataset.mesp);return}
+  if(b.dataset.qfoco){S.foco=b.dataset.qfoco;Maq.atualiza();return}
+  if(b.hasAttribute("data-qfechar")){S.foco=null;Maq.atualiza();return}
+  if(b.dataset.slot){const [id,d,t]=b.dataset.slot.split("|");
+    if(d===S.data&&t===S.turno){Maq.toca(id);return}
+    guardaForm(); S.data=d;S.turno=t;S.sel=S.sel.filter(x=>!ocupado(d,t,x));if(!S.sel.includes(id))S.sel.push(id);return render()}
+  if(b.dataset.esp){const id=b.dataset.esp;S.sel=S.sel.includes(id)?S.sel.filter(x=>x!==id):[...S.sel,id];
+    b.setAttribute("aria-pressed",S.sel.includes(id)); b.querySelector(".tag").textContent=S.sel.includes(id)?"Selecionado":"Livre"; Maq.atualiza(); return atualizaBar()}
+  // meus agendamentos
+  if(b.dataset.cancel){S.cancelar=b.dataset.cancel;return render()}
+  if(b.hasAttribute("data-cancelno")){S.cancelar=null;return render()}
+  if(b.dataset.cancelok){const r=await chamar("espCancelar",{id:b.dataset.cancelok}); S.cancelar=null;
+    if(r.ok){S.msg="Agendamento cancelado. O espa\u00e7o ficou livre."; reservas=reservas.filter(x=>x.id!==b.dataset.cancelok)} else S.erro=r.erro;
+    const m=await chamar("espMinhas"); if(m.ok) MINHAS=m.reservas.map(mapa); return render()}
+  // secretaria
+  if(b.dataset.aprovar){const r=await chamar("espDecidir",{id:b.dataset.aprovar,acao:"aprovar"}); if(!r.ok) S.erro=r.erro; else S.msg="Pedido aprovado."; await carregarPainel(); return render()}
+  if(b.dataset.recusar){S.recusar=b.dataset.recusar;render();const i=$("#motR");if(i)i.focus();return}
+  if(b.hasAttribute("data-recusano")){S.recusar=null;return render()}
+  if(b.dataset.recusaok){const mot=($("#motR")||{}).value||""; const r=await chamar("espDecidir",{id:b.dataset.recusaok,acao:"recusar",motivo:mot}); S.recusar=null;
+    if(!r.ok) S.erro=r.erro; else S.msg="Pedido recusado. O espa\u00e7o foi liberado."; await carregarPainel(); return render()}
+  if(b.dataset.seccancel){S.cancelarSec=b.dataset.seccancel;return render()}
+  if(b.hasAttribute("data-seccancelno")){S.cancelarSec=null;return render()}
+  if(b.dataset.seccancelok){const r=await chamar("espCancelar",{id:b.dataset.seccancelok}); S.cancelarSec=null; if(!r.ok) S.erro=r.erro; else S.msg="Agendamento cancelado."; await carregarPainel(); return render()}
+  if(b.dataset.sem!==undefined){const n=Number(b.dataset.sem); S.semana = n===0 ? HOJE_S : ymd(addD(fromY(PAINEL?PAINEL.inicio:HOJE_S), n)); PAINEL=null; render(); await carregarPainel(); return render()}
+  if(b.id==="pdf"){window.print();return}
+  if(b.dataset.copiar){const el=document.getElementById(b.dataset.copiar); if(!el) return; el.select();
+    try{ await navigator.clipboard.writeText(el.value); }catch(e){ try{document.execCommand("copy")}catch(e2){} }
+    const t=b.textContent; b.textContent="Copiado"; setTimeout(()=>{b.textContent=t},1800); return}
+  // pessoas
+  if(b.hasAttribute("data-novapessoa")){S.editar="";S.senhaNova=null;PESSOAS=PESSOAS||[];render();const i=$("#pNome");if(i)i.focus();return}
+  if(b.dataset.editar){S.editar=b.dataset.editar;S.senhaNova=null;render();window.scrollTo(0,0);return}
+  if(b.hasAttribute("data-cancelaredit")){S.editar=null;return render()}
+  if(b.hasAttribute("data-fecharsenha")){S.senhaNova=null;return render()}
+  if(b.dataset.gerarsenha){return salvarPessoa(true)}
+  if(b.id==="barBtn") return confirmarPedido();
+});
+
+async function confirmarPedido(){
+  guardaForm();
+  const f=S.form;
+  if(!String(f.motivo||"").trim()){ const i=$("#fMotivo"); if(i){i.focus(); i.setAttribute("aria-invalid","true")} return }
+  const itens=S.sel.map(e=>({data:S.data,turno:S.turno,espaco:e}));
+  $("#barBtn").disabled=true; $("#barBtn").textContent="Enviando...";
+  const r=await chamar("espPedir",{itens, motivo:f.motivo, pastoral:f.pastoral, qtd:f.qtd, telefone:f.tel, recursos:f.rec, obs:f.obs});
+  $("#barBtn").textContent="Confirmar agendamento";
+  if(!r.ok){ S.erro=r.erro; await carregarAgenda(); S.sel=S.sel.filter(id=>!ocupado(S.data,S.turno,id)); window.scrollTo(0,0); return render() }
+  S.ultimo={protocolo:r.protocolo, reservas:r.reservas.map(mapa)};
+  reservas=reservas.concat(S.ultimo.reservas); S.sel=[]; S.form={}; S.tela="ok"; window.scrollTo(0,0); render();
+}
+async function salvarPessoa(novaSenha){
+  const ed = S.editar ? PESSOAS.find(p=>p.id===S.editar) : null;
+  const dados={id:ed?ed.id:undefined, nome:$("#pNome").value, email:$("#pEmail").value, pastoral:$("#pPast").value, telefone:$("#pTel").value,
+    papel:$("#pPapel").value, ativo:$("#pAtivo")?$("#pAtivo").checked:true, novaSenha:!!novaSenha};
+  const r=await chamar("espSalvarPessoa",dados);
+  if(!r.ok){ S.erro=r.erro; return render() }
+  S.editar=null; S.msg=ed?(novaSenha?"Senha nova gerada.":"Cadastro salvo."):"Pessoa cadastrada.";
+  S.senhaNova = r.senhaProvisoria ? {nome:r.pessoa.nome, email:r.pessoa.email, senha:r.senhaProvisoria, compartilhado:!!r.pessoa.compartilhado, auto:!!r.pessoa.auto} : null;
+  const l=await chamar("espPessoas"); if(l.ok) PESSOAS=l.pessoas; render(); window.scrollTo(0,0);
+}
+document.addEventListener("submit", async ev=>{
+  ev.preventDefault();
+  if(S.ocupado) return;
+  const f=ev.target;
+  if(f.id==="fLogin"){
+    const email=$("#lEmail").value, senha=$("#lSenha").value;
+    if(!email||!senha){ S.erro=CFG&&CFG.autoCadastro?"Preencha o nome (ou o e-mail, ou o usu\u00e1rio) e a senha.":"Preencha o e-mail (ou o usu\u00e1rio) e a senha."; return render() }
+    $("#entrar").disabled=true; $("#entrar").textContent="Entrando...";
+    const r=await API.chamar("espEntrar",{inst:INST,email,senha});
+    if(!r.ok){ S.erro=r.erro; S.view="login"; render(); const i=$("#lEmail"); if(i) i.value=email; return }
+    TOKEN=r.token; API.avisar("guardar",{token:r.token});
+    return iniciarSessao(r);
+  }
+  if(f.id==="fCriar"){
+    const nome=$("#cNome").value.trim(), pastoral=$("#cGrupo").value, senha=$("#cSenha").value, senha2=$("#cSenha2").value;
+    const volta=(msg,campo)=>{ S.erro=msg; render(); $("#cNome").value=nome; $("#cGrupo").value=pastoral; const i=$(campo||"#cNome"); if(i) i.focus() };
+    if(!nome) return volta("Escreva o seu nome completo.");
+    if(!/^\d{4,6}$/.test(senha)) return volta("A senha precisa ter de 4 a 6 n\u00fameros.","#cSenha");
+    if(senha!==senha2) return volta("As duas senhas n\u00e3o est\u00e3o iguais.","#cSenha");
+    $("#criar").disabled=true; $("#criar").textContent="Criando...";
+    const r=await API.chamar("espCriarAcesso",{inst:INST,nome,pastoral,senha});
+    if(!r.ok) return volta(r.erro);
+    TOKEN=r.token; API.avisar("guardar",{token:r.token});
+    S.msg="Acesso criado. Para entrar de novo, escreva o nome como voc\u00ea escreveu aqui e a sua senha.";
+    return iniciarSessao(r);
+  }
+  if(f.id==="fSenha"){
+    const atual=$("#sAtual").value, nova=$("#sNova").value, nova2=$("#sNova2").value;
+    if(EU.auto){ if(!/^\d{4,6}$/.test(nova)){ S.erro="A senha nova precisa ter de 4 a 6 n\u00fameros."; return render() } }
+    else if(nova.length<8){ S.erro="A senha nova precisa ter pelo menos 8 caracteres."; return render() }
+    if(nova!==nova2){ S.erro="As duas senhas novas n\u00e3o s\u00e3o iguais."; return render() }
+    const r=await chamar("espTrocarSenha",{atual,nova});
+    if(!r.ok){ S.erro=r.erro; return render() }
+    const primeira=EU.senhaProvisoria; EU.senhaProvisoria=false;
+    if(primeira){ S.view=EU.papel==="secretaria"?"sec":"pessoa"; S.tela="agendar"; await carregarAgenda(); if(S.view==="sec") await carregarPainel(); S.msg=EU.auto?"Senha trocada. Tudo pronto para agendar.":"Senha criada. Tudo pronto para agendar." }
+    else S.msg="Senha trocada.";
+    return render();
+  }
+  if(f.id==="fPessoa") return salvarPessoa(false);
+});
+document.addEventListener("input",ev=>{const e=ev.target; if(e.id==="cSenha"||e.id==="cSenha2"||e.hasAttribute("data-num")){const v=e.value.replace(/\D/g,"").slice(0,6); if(v!==e.value) e.value=v}
+  if(ev.target.id==="fQtd") atualizaBar(); if(ev.target.id==="fMotivo") ev.target.removeAttribute("aria-invalid")});
+document.addEventListener("change",ev=>{if(ev.target.id==="fDia" && ev.target.value && ev.target.value>=HOJE_S) trocaDia(ev.target.value)});
+
+// altura: o iframe ocupa a janela inteira e a rolagem acontece aqui dentro (a barra de confirmar fica sempre \u00e0 vista)
+// in\u00edcio: a p\u00e1gina manda {inst, token}
+let configurado=false;
+API.aoConfig(async d=>{
+  if(configurado) return; configurado=true;
+  INST = String(d.inst||"").trim().toLowerCase();
+  if(!INST){ S.view="semInst"; return render() }
+  if(d.token){ TOKEN=d.token; const r=await API.chamar("espRetomar",{token:TOKEN});
+    if(r.ok) return iniciarSessao(r);
+    TOKEN=""; API.avisar("esquecer",{}); }
+  const c=await API.chamar("espConfig",{inst:INST});
+  if(!c.ok){ S.view="semInst"; S.erro="N\u00e3o encontramos este endere\u00e7o. Confira o link que a secretaria enviou."; return render() }
+  CFG=c.config; document.title=(CFG.titulo||"Espa\u00e7os")+" \u00b7 "+(CFG.curto||CFG.nome);
+  S.view="login"; render();
+});
+render();
+// a p\u00e1gina pode ainda n\u00e3o estar escutando: repete o aviso at\u00e9 chegar a configura\u00e7\u00e3o
+API.avisar("pronto",{});
+(function insistir(n){ setTimeout(()=>{ if(configurado||n>30) return; API.avisar("pronto",{}); insistir(n+1) }, 700) })(0);
+</script>
+<!-- APP-INSTALAR: barra de instala&#231;&#227;o + passo a passo (iPhone e Android). Entra antes de </body> pelo build_app.py.
+     Cores e letras da pr&#243;pria tela do agendamento (azul #16406b, creme, Manrope e Newsreader). -->
+<style>
+.ins-barra{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:9000;display:flex;align-items:center;gap:12px;padding:12px 14px;background:#f6f2eb;border:1px solid #d9cfbd;border-radius:18px;color:#1c2939;font:400 15px/1.35 "Manrope",system-ui,sans-serif;max-width:560px;margin:0 auto}
+.ins-barra img{width:44px;height:44px;border-radius:11px;flex:none}
+.ins-barra .ins-txt{flex:1;min-width:0}
+.ins-barra .ins-txt b{display:block;font-weight:600;font-size:16px}
+.ins-barra .ins-txt span{color:#6d685f}
+.ins-btn{flex:none;border:0;border-radius:999px;padding:10px 18px;min-height:44px;background:#16406b;color:#fff;font:600 15px "Manrope",system-ui,sans-serif;cursor:pointer}
+.ins-x{flex:none;border:0;background:none;color:#6d685f;font-size:24px;line-height:1;min-width:36px;min-height:44px;cursor:pointer}
+.ins-fundo{position:fixed;inset:0;z-index:9100;background:rgba(20,26,36,.6);display:flex;align-items:flex-end;justify-content:center}
+.ins-folha{width:100%;max-width:560px;background:#f6f2eb;border-radius:22px 22px 0 0;padding:26px 24px calc(28px + env(safe-area-inset-bottom));color:#1c2939;font:400 16px/1.5 "Manrope",system-ui,sans-serif}
+.ins-folha h2{margin:0 0 6px;font:600 26px/1.2 "Newsreader",Georgia,serif}
+.ins-folha p{margin:0 0 18px;color:#6d685f}
+.ins-folha ol{list-style:none;margin:0 0 22px;padding:0;display:grid;gap:14px}
+.ins-folha li{display:flex;gap:14px;align-items:flex-start}
+.ins-folha li i{flex:none;width:30px;height:30px;border-radius:50%;background:#16406b;color:#fff;display:grid;place-items:center;font:600 15px "Manrope",system-ui,sans-serif;font-style:normal}
+.ins-folha li svg{width:20px;height:20px;vertical-align:-4px;margin:0 2px}
+.ins-folha .ins-btn{width:100%;padding:13px 18px;font-size:16px}
+@media (max-width:420px){.ins-barra{gap:10px}.ins-barra img{display:none}.ins-btn{padding:10px 16px}}
+.ins-oculto{display:none!important}
+@media (min-width:720px){.ins-fundo{align-items:center}.ins-folha{border-radius:22px}}
+@media (prefers-color-scheme: dark){
+  .ins-barra,.ins-folha{background:#1b2331;color:#e9edf3;border-color:#273143}
+  .ins-barra .ins-txt span,.ins-folha p,.ins-x{color:#a0a9b8}
+  .ins-btn,.ins-folha li i{background:#8fb3e6;color:#0d1420}
+}
+</style>
+<div class="ins-barra ins-oculto" id="ins-barra" role="region" aria-label="Instalar o aplicativo">
+  <img src="icones/icone-192.png" alt="">
+  <div class="ins-txt"><b>Instalar o aplicativo</b><span id="ins-sub">Depois, abre com um toque.</span></div>
+  <button class="ins-btn" id="ins-acao" type="button">Instalar</button>
+  <button class="ins-x" id="ins-fechar" type="button" aria-label="Agora n&#227;o">&times;</button>
+</div>
+<div class="ins-fundo ins-oculto" id="ins-fundo">
+  <div class="ins-folha" role="dialog" aria-modal="true" aria-labelledby="ins-tit">
+    <h2 id="ins-tit">Instalar no iPhone</h2>
+    <p id="ins-subtit">S&#227;o poucos toques, sem passar pela loja de aplicativos.</p>
+    <ol id="ins-passos-ios">
+      <li><i>1</i><span>Toque em <b>Compartilhar</b> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> na barra do Safari. Se o bot&#227;o n&#227;o aparecer, toque antes nos tr&#234;s pontinhos.</span></li>
+      <li><i>2</i><span>Role a lista e toque em <b>Adicionar &#224; Tela de In&#237;cio</b>.</span></li>
+      <li><i>3</i><span>Toque em <b>Adicionar</b>. O &#237;cone aparece junto dos seus aplicativos.</span></li>
+    </ol>
+    <ol id="ins-passos-android" class="ins-oculto">
+      <li><i>1</i><span>Toque no <b>menu do navegador</b>: os tr&#234;s pontinhos, no alto, ou as tr&#234;s linhas, embaixo.</span></li>
+      <li><i>2</i><span>Toque em <b>Adicionar &#224; tela inicial</b> ou em <b>Instalar aplicativo</b>.</span></li>
+      <li><i>3</i><span>Confirme em <b>Instalar</b> ou <b>Adicionar</b>. O &#237;cone aparece junto dos seus aplicativos.</span></li>
+    </ol>
+    <button class="ins-btn" id="ins-entendi" type="button">Entendi</button>
+  </div>
+</div>
+<script>
+(function(){
+  if(window.parent!==window) return;                       // dentro do bloco do Wix: nao mostra nada
+  if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})})}
+  var instalado=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+  if(instalado) return;
+  var CHAVE='espacos.app.adiar',DIAS=14;
+  try{var t=+localStorage.getItem(CHAVE)||0;if(t&&Date.now()-t<DIAS*864e5)return}catch(e){}
+  var $=function(i){return document.getElementById(i)},barra=$('ins-barra'),fundo=$('ins-fundo'),acao=$('ins-acao'),sub=$('ins-sub'),convite=null,querMostrar=false;
+  var ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  var safari=ios&&!/CriOS|FxiOS|EdgiOS|Instagram|FBAN|FBAV|WhatsApp/.test(ua);
+  // A barra de "Confirmar agendamento" da tela usa o mesmo canto: enquanto ela estiver aberta, o convite espera.
+  function livre(){var b=$('bar');return !b||b.hidden}
+  function acertar(){barra.classList.toggle('ins-oculto',!(querMostrar&&livre()))}
+  function mostrar(){querMostrar=true;acertar()}
+  function esconder(){querMostrar=false;acertar()}
+  var bar=$('bar');if(bar&&window.MutationObserver)new MutationObserver(acertar).observe(bar,{attributes:true,attributeFilter:['hidden']});
+  function adiar(){esconder();fundo.classList.add('ins-oculto');try{localStorage.setItem(CHAVE,String(Date.now()))}catch(e){}}
+  window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();convite=e;acao.classList.remove('ins-oculto');acao.textContent='Instalar';sub.textContent='Depois, abre com um toque.';mostrar()});
+  window.addEventListener('appinstalled',esconder);
+  if(ios){
+    if(safari){acao.textContent='Ver como';sub.textContent='Poucos toques, direto do Safari.'}
+    else{acao.classList.add('ins-oculto');sub.textContent='Para instalar, abra este endere\u00e7o no Safari.'}
+    setTimeout(mostrar,2500);
+  }
+  var android=/Android/.test(ua),embutido=/; wv\)|FBAN|FBAV|Instagram|WhatsApp|Line\//.test(ua);
+  if(android){
+    setTimeout(function(){
+      if(convite) return;
+      if(embutido){acao.classList.add('ins-oculto');sub.textContent='Para instalar, abra este endere\u00e7o no Chrome.'}
+      else{
+        acao.textContent='Ver como';sub.textContent='Pelo menu do navegador.';
+        $('ins-tit').textContent='Instalar no Android';$('ins-subtit').textContent='S\u00e3o tr\u00eas toques, pelo menu do navegador.';
+        $('ins-passos-ios').classList.add('ins-oculto');$('ins-passos-android').classList.remove('ins-oculto');
+      }
+      mostrar();
+    },3500);
+  }
+  acao.addEventListener('click',function(){
+    if(convite){convite.prompt();convite.userChoice.then(function(){convite=null;esconder()});return}
+    fundo.classList.remove('ins-oculto');
+  });
+  $('ins-fechar').addEventListener('click',adiar);
+  $('ins-entendi').addEventListener('click',function(){fundo.classList.add('ins-oculto')});
+  fundo.addEventListener('click',function(e){if(e.target===fundo)fundo.classList.add('ins-oculto')});
+})();
+</script>
+<!-- /APP-INSTALAR -->
+</body>
+</html>
